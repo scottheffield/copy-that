@@ -31,6 +31,38 @@ def _window_end(audio, start, sample_rate, length):
     return end
 
 
+BLOCK_SECONDS = 0.1   # Silence is judged in 100 ms blocks
+WORD_REACH = (0.5, 1.0)  # Seconds before and after a word's time that its sound may fall in: generous,
+                         # since emission times can run a second ahead of the sound
+
+
+def sounding_blocks(samples, sample_rate, threshold):
+    """For each 100 ms block of samples, whether its level reaches threshold (RMS)."""
+    block = int(BLOCK_SECONDS * sample_rate)
+    usable = len(samples) // block * block
+    if not usable:
+        return np.zeros(0, dtype=bool)
+    rms = np.sqrt(np.mean(np.square(np.asarray(samples[:usable], dtype=np.float32).reshape(-1, block)), axis=1))
+    return rms >= threshold
+
+
+def drop_silent_words(words, samples, offset, sample_rate, threshold):
+    """words without the ones that have no sound near them. A speech model asked about
+    silence can still answer, often with a short phrase in another language; those words
+    sit on audio below threshold."""
+    loud = sounding_blocks(samples, sample_rate, threshold)
+    if not len(loud):
+        return list(words)
+    before, after = WORD_REACH
+    kept = []
+    for word in words:
+        first = int((word.time - offset - before) / BLOCK_SECONDS)
+        last = int((word.time - offset + after) / BLOCK_SECONDS)
+        if loud[max(0, first):max(0, last) + 1].any():
+            kept.append(word)
+    return kept
+
+
 def _window_sizes(sample_rate, maximum, overlap):
     length, shared = int(maximum * sample_rate), int(overlap * sample_rate)
     if length <= shared or shared < 0:
@@ -57,6 +89,11 @@ class WindowedTranscript:
     window equals recognizing the whole recording at once.
 
     transcribe(samples, offset_seconds) returns TimedWords with absolute times.
+
+    silence: an RMS level, or None. When set, a window with no 100 ms block at that level
+    is not recognized at all, and words with no sound near them are dropped. Meetings
+    set it: a listener's mic is silent for much of a call, and the model invents words
+    for silence.
     """
 
     def __init__(self, transcribe, sample_rate=16000, maximum=14.5, overlap=2.5):
@@ -66,10 +103,23 @@ class WindowedTranscript:
         self._start = 0
         self._previous_end = None
         self.complete = False
+        self.silence = None
+        self._after_silence = False  # The last window was skipped, so there is no overlap to stitch
+
+    def _recognize(self, samples, start):
+        offset = start / self.sample_rate
+        if self.silence is None:
+            return self._transcribe(samples, offset), False
+        if not sounding_blocks(samples, self.sample_rate, self.silence).any():
+            return [], True
+        words = self._transcribe(samples, offset)
+        return drop_silent_words(words, samples, offset, self.sample_rate, self.silence), False
 
     def _join(self, words, start):
         if self._previous_end is None:
             return list(words)
+        if self._after_silence:
+            return self.words + list(words)
         return stitch_overlap(self.words, words, start / self.sample_rate,
                               self._previous_end / self.sample_rate)
 
@@ -81,8 +131,10 @@ class WindowedTranscript:
                 break  # This window can still grow or move its cut.
             start = self._start
             end = _window_end(audio, start, self.sample_rate, self._length)
-            words = self._transcribe(audio[start:end], start / self.sample_rate)
-            self.words, self._previous_end = self._join(words, start), end
+            words, silent = self._recognize(audio[start:end], start)
+            if not silent:
+                self.words = self._join(words, start)
+            self._previous_end, self._after_silence = end, silent
             added += 1
             if end == len(audio):
                 self.complete = True
@@ -101,8 +153,8 @@ class WindowedTranscript:
         """Final windows plus a provisional pass over the open tail; commits nothing."""
         if self._start >= len(audio):
             return list(self.words)
-        tail = self._transcribe(audio[self._start:], self._start / self.sample_rate)
-        return self._join(tail, self._start)
+        tail, silent = self._recognize(audio[self._start:], self._start)
+        return list(self.words) if silent else self._join(tail, self._start)
 
     @property
     def text(self):
