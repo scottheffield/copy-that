@@ -94,6 +94,11 @@ class WindowedTranscript:
     is not recognized at all, and words with no sound near them are dropped. Meetings
     set it: a listener's mic is silent for much of a call, and the model invents words
     for silence.
+
+    dither: an RMS level, or None. When set, the model hears each window with that much
+    faint noise added; silence is still judged on the real audio. A speakerphone mic
+    drops to exact zeros between phrases, and Parakeet given speech amid exact zeros
+    can return nothing for whole phrases.
     """
 
     def __init__(self, transcribe, sample_rate=16000, maximum=14.5, overlap=2.5):
@@ -104,15 +109,24 @@ class WindowedTranscript:
         self._previous_end = None
         self.complete = False
         self.silence = None
+        self.dither = None
         self._after_silence = False  # The last window was skipped, so there is no overlap to stitch
+
+    def _heard(self, samples, start):
+        """samples as the model hears them: with the dither, seeded by position, so a
+        window gets the same noise in a preview and when it is final."""
+        if not self.dither:
+            return samples
+        noise = np.random.default_rng(start).normal(0, self.dither, len(samples))
+        return (np.asarray(samples, dtype=np.float32) + noise).astype(np.float32)
 
     def _recognize(self, samples, start):
         offset = start / self.sample_rate
         if self.silence is None:
-            return self._transcribe(samples, offset), False
+            return self._transcribe(self._heard(samples, start), offset), False
         if not sounding_blocks(samples, self.sample_rate, self.silence).any():
             return [], True
-        words = self._transcribe(samples, offset)
+        words = self._transcribe(self._heard(samples, start), offset)
         return drop_silent_words(words, samples, offset, self.sample_rate, self.silence), False
 
     def _join(self, words, start):
