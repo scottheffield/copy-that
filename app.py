@@ -28,6 +28,13 @@ from ui.overlay import OverlayWindow
 from ui.settings import SettingsWindow
 
 
+def log_ui_error(kind, error, trace):
+    """Tk's handler for an error in a click or timer: the installed app has no console,
+    so without this the error vanishes and only its effect (a stuck page) is seen."""
+    import traceback
+    log("UI error: " + "".join(traceback.format_exception(kind, error, trace)).rstrip())
+
+
 def interrupted_notice(count):
     """The launch notification for meetings a quit or crash left unfinished."""
     if count == 1:
@@ -67,6 +74,7 @@ class GUIApp:
         self._root = ctk.CTk()
         self._root.withdraw()  # No visible root window
         self._root.protocol("WM_DELETE_WINDOW", self._quit)
+        self._root.report_callback_exception = log_ui_error
 
         # Set app icon on root — inherited by all toplevel windows
         from ui.icons import render_app_icon

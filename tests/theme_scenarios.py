@@ -1183,3 +1183,41 @@ def test_start_with_windows_is_a_general_setting(root):
                and w.cget("text") == "Start CopyThat when Windows starts")
     assert box.cget("state") == "disabled"
     window._win.destroy()
+
+
+def test_rename_after_compressing_redraws_and_the_page_can_be_left(root, tmp_path):
+    """A title typed while the audio compressed renames the folder once compression ends;
+    the meeting's view must redraw without the card and the window must still change pages."""
+    import meetings
+    folder = make_meeting(tmp_path, "2026-11-30 1359", "2026-11-30T13:59:00", "Untitled",
+                          lines=[("Me", "Hello there."), ("Others", "Hi.")])
+    state = {"stage": ("compressing", 0.95)}
+
+    class App(FakeMeetings):
+        def meeting_in_use(self, folder):
+            return state["stage"] is not None
+
+        def meeting_progress(self, folder):
+            return state["stage"]
+
+    window = SettingsWindow(root, {**DEFAULT_CONFIG, "meetings_dir": str(tmp_path)}, [], meetings=App())
+    window.show("Meetings")
+    page = window._meetings_page
+    page.show_detail(folder)
+    root.update()
+    assert page._live
+    meta = meetings.read_meta(folder)
+    meta["title"] = "SolutionStream coaching"
+    meetings.write_meta(folder, meta)
+    # Compression ends: the app renames the waiting folder, then redraws the page.
+    state["stage"] = None
+    new = meetings.retitle_folder(folder)
+    window.meeting_moved(folder, new)
+    window.refresh_meetings()
+    root.update()
+    assert page._detail == new
+    assert not any("Compressing" in t for t in page_texts(window._pages["Meetings"]))
+    window._select_page("Home")
+    root.update()
+    assert window._page == "Home"
+    window._win.destroy()

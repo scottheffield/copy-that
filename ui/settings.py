@@ -1,6 +1,7 @@
 """The main CopyThat window: Meetings, Dictation and Dictionary in the sidebar, Settings pinned
 below them with a tab for each group, in shared light and dark colors."""
 
+import sys
 import customtkinter as ctk
 import tkinter as tk
 from pathlib import Path
@@ -716,9 +717,13 @@ class SettingsWindow:
         if name == "Settings":
             name = self._settings_tab
         if self._meetings_page and self._page == "Meetings":
-            self._meetings_page.save_pending()
-            if name != "Meetings":
-                self._meetings_page.stop_playback()
+            try:
+                self._meetings_page.save_pending()
+                if name != "Meetings":
+                    self._meetings_page.stop_playback()
+            except Exception:
+                # Leaving must still work: an error here once kept the window on Meetings.
+                self._root.report_callback_exception(*sys.exc_info())
         elif self._meetings_page and name == "Meetings":
             self._meetings_page.forget_detail()  # Coming from another page: the list, not the meeting left open
         if name not in self._pages:
