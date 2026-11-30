@@ -144,6 +144,54 @@ def test_drop_silent_words_keeps_words_whose_time_runs_ahead_of_the_sound():
     assert kept == ["early", "on", "late"]
 
 
+def test_dither_reaches_the_model_but_not_the_silence_gate():
+    """A speakerphone mic drops to exact zeros; the model hears faint noise instead."""
+    audio = np.concatenate([speechlike(10, seed=1), np.zeros(40 * SR, dtype=np.float32)])
+    heard = []
+
+    def window(samples, offset):
+        heard.append(np.array(samples))
+        return fake_window([])(samples, offset)
+
+    t = WindowedTranscript(window)
+    t.silence, t.dither = 0.003, 0.0003
+    t.advance(audio, final=True)
+    plain = WindowedTranscript(fake_window([]))
+    plain.silence = 0.003
+    plain.advance(audio, final=True)
+    # The same windows are skipped as silent, so the gate still judges the real audio.
+    assert len(heard) == len([s for s, e in window_ranges(audio) if s < 10 * SR])
+    assert [w.text for w in t.words] == [w.text for w in plain.words]
+    # What the model heard has no exact zeros, and the noise is faint.
+    first = heard[0]
+    assert np.count_nonzero(first == 0) == 0
+    assert float(np.sqrt(np.mean(np.square(first[-SR:])))) < 0.001  # Its last second is silence plus noise
+
+
+def test_dither_is_the_same_in_a_preview_and_when_final():
+    audio = speechlike(20)
+    heard = []
+
+    def window(samples, offset):
+        heard.append((offset, np.array(samples)))
+        return []
+
+    t = WindowedTranscript(window)
+    t.dither = 0.0003
+    t.preview(audio)
+    t.advance(audio, final=True)
+    first = [a for off, a in heard if off == 0.0]
+    assert len(first) >= 2 and all(np.array_equal(first[0][:len(a)], a[:len(first[0])]) for a in first)
+
+
+def test_without_dither_the_model_hears_the_audio_unchanged():
+    audio = speechlike(5)
+    heard = []
+    t = WindowedTranscript(lambda samples, offset: heard.append(samples) or [])
+    t.advance(audio, final=True)
+    assert np.array_equal(heard[0], audio)
+
+
 def test_without_silence_every_window_is_recognized():
     audio = np.zeros(30 * SR, dtype=np.float32)
     calls = []

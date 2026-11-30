@@ -36,6 +36,7 @@ from audio_chunks import Cancelled, TimedWord, WindowedTranscript
 RATE = 16000
 STATUSES = ("recording", "transcribing", "done", "failed", "interrupted")
 SILENCE_RMS = 0.003      # Below this, a 100 ms block counts as silent
+DITHER_RMS = 0.0003      # Noise the model hears with meeting audio (about -70 dB); measured best of 1e-5 to 1e-3
 HEARD_FRACTION = 0.01    # Others counts as heard when 1% of its blocks have sound
 UTTERANCE_GAP = 1.5      # Seconds of silence that end a transcript line
 DICTATION_MARGIN = 0.3   # Seconds of mic left out before and after a dictation take
@@ -751,6 +752,9 @@ class TrackTranscriber:
         # Skip silent windows and drop words on silence: the model invents words there,
         # and a listener's mic is silent for much of a call.
         self._transcript.silence = SILENCE_RMS
+        # Faint noise for the model only: a speakerphone mic drops to exact zeros between
+        # phrases, and the model then loses whole short phrases of speech.
+        self._transcript.dither = DITHER_RMS
 
     def step(self, model, language, final=False):
         """One pass if the model is free. True when the track is fully transcribed."""
