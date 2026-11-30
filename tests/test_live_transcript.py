@@ -113,3 +113,40 @@ def test_live_session_skips_while_an_earlier_take_holds_the_model():
     assert model.calls == []
     model.infer_lock.release()
     assert live.finish(audio)
+
+
+def test_silence_skips_silent_windows_and_drops_words_on_silence():
+    """A listener's mic is silent for long stretches; the model invents words there."""
+    audio = np.concatenate([speechlike(10, seed=1), np.zeros(40 * SR, dtype=np.float32), speechlike(10, seed=2)])
+    calls = []
+    gated = WindowedTranscript(fake_window(calls))
+    gated.silence = 0.003
+    gated.advance(audio, final=True)
+    plain = WindowedTranscript(fake_window([]))
+    plain.advance(audio, final=True)
+    # Windows wholly inside the silence are never sent to the model.
+    windows = list(window_ranges(audio))
+    silent = [(s, e) for s, e in windows if s >= 10 * SR and e <= 50 * SR]  # Wholly inside the silence
+    assert silent and len(calls) == len(windows) - len(silent)
+    # No word is left on the silence, and every word on sound is kept.
+    assert not [w for w in gated.words if 11.0 < w.time < 49.0]
+    near_sound = [w.text for w in plain.words if w.time < 10.5 or w.time > 50.0]
+    assert [w.text for w in gated.words if w.time < 10.5 or w.time > 50.0] == near_sound
+
+
+def test_drop_silent_words_keeps_words_whose_time_runs_ahead_of_the_sound():
+    from audio_chunks import drop_silent_words
+    audio = np.zeros(6 * SR, dtype=np.float32)
+    audio[3 * SR:3 * SR + SR // 2] = 0.1  # Sound from 3.0 to 3.5 s
+    words = [TimedWord("early", 2.2), TimedWord("on", 3.2), TimedWord("late", 3.9), TimedWord("ghost", 0.8),
+             TimedWord("after", 5.5)]
+    kept = [w.text for w in drop_silent_words(words, audio, 0.0, SR, 0.003)]
+    assert kept == ["early", "on", "late"]
+
+
+def test_without_silence_every_window_is_recognized():
+    audio = np.zeros(30 * SR, dtype=np.float32)
+    calls = []
+    plain = WindowedTranscript(fake_window(calls))
+    plain.advance(audio, final=True)
+    assert len(calls) == len(list(window_ranges(audio)))  # Dictation keeps its own gate

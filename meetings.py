@@ -748,6 +748,9 @@ class TrackTranscriber:
             self._transcript = model.windowed_transcript(RATE, language, cancelled=self._busy)
         else:
             self._transcript = WindowedTranscript(_plain_window(model, language), RATE)
+        # Skip silent windows and drop words on silence: the model invents words there,
+        # and a listener's mic is silent for much of a call.
+        self._transcript.silence = SILENCE_RMS
 
     def step(self, model, language, final=False):
         """One pass if the model is free. True when the track is fully transcribed."""
