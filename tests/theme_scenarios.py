@@ -802,11 +802,16 @@ def test_finding_speakers_shows_a_spinner_over_a_still_bar(root, tmp_path):
     page.show_detail(folder)
     root.update_idletasks()
     _, label, _, bar = page._live[0]
-    assert label.cget("text").endswith("Finding speakers, step 1 of 2\u2026 01:15")
+    assert label.cget("text") == "Finding speakers \u00b7 step 1 of 2"
+    assert bar.time_left.cget("text") == "01:15 so far"
     assert bar.spinner.widget.winfo_manager() == "pack" and bar.get() == 0 and bar.percent.cget("text") == ""
     stage[:] = ["speakers", 0.4]
     page._tick_progress()
+    assert label.cget("text") == "Finding speakers \u00b7 step 2 of 2"
     assert bar.spinner.widget.winfo_manager() == "" and bar.percent.cget("text") == "40%"
+    assert bar.time_left.cget("text") == ""  # Too soon to estimate
+    texts = [w.cget("text") for w in all_widgets(page._header) if isinstance(w, ctk.CTkLabel)]
+    assert not any("Finding speakers," in t for t in texts)  # The grey date line keeps out of it
     page._stop_progress()
     window._win.destroy()
 
