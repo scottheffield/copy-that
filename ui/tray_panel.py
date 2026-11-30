@@ -3,8 +3,8 @@ without opening the main window. Record or stop a meeting (mute while it records
 your numbers at a glance, rename the last few meetings in place, open their folders,
 or open CopyThat.
 
-Left-click on the tray icon opens it; clicking the icon again, pressing Escape, or
-clicking anywhere else closes it. The right-click menu is unchanged.
+Left-click on the tray icon opens it; the X, clicking the icon again, pressing Escape,
+or clicking anywhere else closes it. The right-click menu is unchanged.
 """
 import time
 
@@ -117,8 +117,9 @@ class TrayPanel:
         self.close()
 
     def _place(self, anchor):
-        """Above the tray: next to the pointer, kept inside the work area of its monitor.
-        With the taskbar at the top, the panel opens below it instead."""
+        """Above the tray, against the right edge of the work area, the way Windows' own
+        tray flyouts sit. With the taskbar at the top the panel opens below it instead,
+        and with it on the left the panel sits against the left edge."""
         from ui.screen import cursor, work_area
         win = self._win
         x, y = anchor or cursor()
@@ -129,7 +130,7 @@ class TrayPanel:
         # CTk scales a geometry's size by the window scaling, not its position: the size
         # goes in logical px, the position in physical.
         w, h = round(WIDTH * scale), win.winfo_reqheight()
-        px = min(max(left + edge, x - w // 2), right - edge - w)
+        px = left + edge if x < left else right - edge - w
         py = top + edge if y < top else bottom - edge - h
         win.geometry(f"{WIDTH}x{round(h / scale)}+{int(px)}+{int(max(top, py))}")
 
@@ -160,6 +161,9 @@ class TrayPanel:
         ctk.CTkLabel(head, image=self._logo, text="").pack(side="left")
         ctk.CTkLabel(head, text="CopyThat", text_color=theme.TEXT,
                      font=ctk.CTkFont(size=14, weight="bold")).pack(side="left", padx=(8, 0))
+        ctk.CTkButton(head, text="✕", width=28, height=28, corner_radius=6, fg_color="transparent",
+                      hover_color=theme.SELECTED, text_color=theme.MUTED, font=ctk.CTkFont(size=14),
+                      command=self.close).pack(side="right", padx=(8, 0))
         self._status = ctk.CTkLabel(head, text="", text_color=theme.MUTED, font=ctk.CTkFont(size=12))
         self._status.pack(side="right")
 
