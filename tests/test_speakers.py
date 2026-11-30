@@ -320,3 +320,29 @@ def test_launch_restarts_nothing_and_says_what_did_not_finish(tmp_path):
     assert meetings.read_meta(recording)["status"] == "interrupted"
     assert meetings.speakers_unfinished(tmp_path) == []
     assert "A meeting didn't" in app_module.interrupted_notice(1)
+
+
+def test_progress_card_text():
+    from ui.meetings_page import stage_text, time_left_text
+    assert stage_text(("speakers", 0.6)) == "Finding speakers · step 2 of 2"
+    assert stage_text(("speakers starting", 12.0)) == "Finding speakers · step 1 of 2"
+    assert stage_text(("speakers waiting", None)) == "Finding speakers · waiting its turn"
+    assert stage_text(("transcribing", 0.1)) == "Transcribing"
+    assert time_left_text(40) == "less than a minute left"
+    assert time_left_text(4 * 60 + 10) == "about 4 min left"
+    assert time_left_text(65 * 60) == "about 1 hr 5 min left"
+    assert time_left_text(120 * 60) == "about 2 hr left"
+
+
+def test_time_left_waits_for_movement_then_estimates():
+    from ui.meetings_page import TimeLeft
+    clock = [100.0]
+    estimate = TimeLeft(now=lambda: clock[0])
+    assert estimate("m", ("speakers", 0.20)) is None   # First sight starts the clock
+    clock[0] = 105.0
+    assert estimate("m", ("speakers", 0.30)) is None   # Under 10 seconds: too soon
+    clock[0] = 160.0
+    assert estimate("m", ("speakers", 0.50)) == 60 * 0.5 / 0.3  # 0.3 in 60 s, 0.5 to go
+    assert estimate("m", ("speakers starting", 30.0)) is None   # No fraction: nothing to say
+    clock[0] = 200.0
+    assert estimate("m", ("speakers", 0.10)) is None   # A new run starts over

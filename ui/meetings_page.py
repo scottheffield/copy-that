@@ -90,16 +90,68 @@ def progress_fraction(progress):
     return progress[1] if progress[0] in ("transcribing", "speakers", "compressing") else None
 
 
+def stage_text(progress):
+    """The progress card's label: what is happening, without the number the bar shows."""
+    stage = progress[0]
+    if stage == "transcribing":
+        return "Transcribing"
+    if stage == "compressing":
+        return "Compressing the audio"
+    if stage == "speakers":
+        return "Finding speakers · step 2 of 2"
+    if stage == "speakers starting":
+        return "Finding speakers · step 1 of 2"
+    return "Finding speakers · waiting its turn"
+
+
+def time_left_text(seconds):
+    if seconds < 60:
+        return "less than a minute left"
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"about {minutes} min left"
+    hours, minutes = divmod(minutes, 60)
+    return f"about {hours} hr {minutes} min left" if minutes else f"about {hours} hr left"
+
+
+class TimeLeft:
+    """Estimates the time left in a stage from how fast its fraction has moved since the
+    stage was first seen. Says nothing until there's enough movement to go on."""
+    MIN_SECONDS, MIN_MOVE = 10, 0.02
+
+    def __init__(self, now=None):
+        import time
+        self._now = now or time.monotonic
+        self._start = {}  # folder: (stage, time, fraction)
+
+    def __call__(self, folder, progress):
+        stage, fraction = progress[0], progress_fraction(progress)
+        if fraction is None:
+            self._start.pop(folder, None)
+            return None
+        now = self._now()
+        start = self._start.get(folder)
+        if start is None or start[0] != stage or fraction < start[2]:
+            self._start[folder] = (stage, now, fraction)
+            return None
+        _, began, first = start
+        moved, spent = fraction - first, now - began
+        if spent < self.MIN_SECONDS or moved < self.MIN_MOVE:
+            return None
+        return (1 - fraction) * spent / moved
+
+
 class Spinner:
     """A small turning arc beside a status line: work is going on, with no number to show yet."""
     SIZE, STEP_MS, STEP_DEGREES = 14, 60, 24
 
-    def __init__(self, parent):
+    def __init__(self, parent, bg=theme.BG, side="left"):
         import tkinter as tk
         scale = ctk.ScalingTracker.get_widget_scaling(parent)
         size = round(self.SIZE * scale)
+        self._side = side
         self.widget = tk.Canvas(parent, width=size, height=size, highlightthickness=0, bd=0,
-                                bg=theme.color(theme.BG))
+                                bg=theme.color(bg))
         pad = max(2, round(2 * scale))
         self._arc = self.widget.create_arc(pad, pad, size - pad, size - pad, start=0, extent=100,
                                            style="arc", width=max(2, round(2 * scale)),
@@ -109,7 +161,10 @@ class Spinner:
     def show(self, on):
         if on and not self._running:
             self._running = True
-            self.widget.pack(side="left", padx=(8, 0))
+            if self._side == "first":  # Ahead of the label, as the card's first item
+                self.widget.pack(side="left", padx=(0, 8), before=self.widget.master.pack_slaves()[0])
+            else:
+                self.widget.pack(side="left", padx=(8, 0))
             self._turn()
         elif not on and self._running:
             self._running = False
@@ -169,6 +224,7 @@ class MeetingsPage:
         self._pending = None  # Saves a title being typed when the view changes underneath it
         self._live = []       # (folder, label, parts, bar) lines showing progress
         self._progress_id = None
+        self._time_left = TimeLeft()  # Kept across redraws so the estimate isn't reset
         self._player = None   # playback.Player for the meeting shown, created on first play (#63)
         self._controls = None  # The player bar's widgets while it is on the page
         self._play_id = None
@@ -236,12 +292,50 @@ class MeetingsPage:
         self._live.append((folder, label, parts, bar))
         self._update_line(folder, label, parts, bar, self._progress(folder))
 
-    @staticmethod
-    def _update_line(folder, label, parts, bar, progress):
+    def _progress_card(self, parent, folder):
+        """A tinted card while a meeting is being finished: what's happening and the time
+        left on one line, the bar and its percentage under it. It sits apart from the grey
+        date line so it doesn't read as more of it."""
+        card = ctk.CTkFrame(parent, fg_color=theme.SELECTED, corner_radius=10)
+        card.pack(fill="x", padx=20, pady=(0, 12))
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(10, 6))
+        status = ctk.CTkLabel(top, text="", text_color=theme.TEXT, anchor="w",
+                              font=ctk.CTkFont(size=14, weight="bold"))
+        status.pack(side="left")
+        time_left = ctk.CTkLabel(top, text="", text_color=theme.TEXT, font=ctk.CTkFont(size=13))
+        time_left.pack(side="right")
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=(0, 12))
+        # The empty part of the bar is the page background: on the tinted card it shows
+        # the bar's whole length, even near 0%.
+        bar = ctk.CTkProgressBar(row, height=10, corner_radius=5, progress_color=theme.ACCENT,
+                                 fg_color=theme.BG)
+        bar.set(0)
+        bar.percent = ctk.CTkLabel(row, text="", width=44, anchor="e", text_color=theme.TEXT,
+                                   font=ctk.CTkFont(size=13, weight="bold"))
+        bar.percent.pack(side="right", padx=(10, 0))
+        bar.pack(side="left", fill="x", expand=True)
+        bar.time_left = time_left
+        bar.spinner = Spinner(top, bg=theme.SELECTED, side="first")
+        self._show_progress(folder, status, None, bar)
+
+    def _update_line(self, folder, label, parts, bar, progress):
         if not label.winfo_exists() or progress is None:
             return
-        text = progress_text(progress)
-        label.configure(text=" \u00b7 ".join([*parts, text]) if parts else text)
+        if bar is not None and hasattr(bar, "time_left"):
+            # The detail view's card: the stage on its own line, the number beside the bar.
+            label.configure(text=stage_text(progress))
+            if progress[0] == "speakers starting":
+                side = f"{meetings.clock(progress[1])} so far"
+            else:
+                seconds = self._time_left(folder, progress)
+                side = "" if seconds is None else time_left_text(seconds)
+            if bar.time_left.winfo_exists():
+                bar.time_left.configure(text=side)
+        else:
+            text = progress_text(progress)
+            label.configure(text=" \u00b7 ".join([*parts, text]) if parts else text)
         if bar is not None and bar.winfo_exists():
             fraction = progress_fraction(progress)
             percent = getattr(bar, "percent", None)
@@ -669,22 +763,12 @@ class MeetingsPage:
         if item["status"] in STATUS_TEXT and not (progress and item["status"] == "transcribing"):
             parts.append(STATUS_TEXT[item["status"]])
         line = ctk.CTkFrame(head, fg_color="transparent")
-        line.pack(anchor="w", padx=20, pady=(2, 4 if progress else 12))
+        line.pack(anchor="w", padx=20, pady=(2, 8 if progress else 12))
         meta_line = ctk.CTkLabel(line, text=" · ".join(parts), text_color=theme.MUTED,
                                  font=ctk.CTkFont(size=13))
         meta_line.pack(side="left")
         if progress is not None:
-            row = ctk.CTkFrame(head, fg_color="transparent")
-            row.pack(fill="x", padx=20, pady=(4, 12))
-            bar = ctk.CTkProgressBar(row, height=10, corner_radius=5, progress_color=theme.ACCENT,
-                                     fg_color=theme.BORDER)
-            bar.set(0)
-            bar.percent = ctk.CTkLabel(row, text="", width=44, anchor="e", text_color=theme.TEXT,
-                                       font=ctk.CTkFont(size=13, weight="bold"))
-            bar.percent.pack(side="right", padx=(10, 0))
-            bar.pack(side="left", fill="x", expand=True)
-            bar.spinner = Spinner(line)
-            self._show_progress(folder, meta_line, parts, bar)
+            self._progress_card(head, folder)
 
         text = meetings.read_transcript(folder)
         busy = self._in_use(item)
