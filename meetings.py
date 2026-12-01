@@ -1374,13 +1374,22 @@ class MeetingSession:
 
 
 def transcribe_folder(folder, get_model, busy, language="en", log=print, stopped=lambda: False):
-    """Transcribe a meeting from its WAV or Opus files (Re-transcribe)."""
+    """Transcribe a meeting from its WAV or Opus files (Re-transcribe). An imported
+    meeting has no Others track, and its audio is read first if a quit interrupted that."""
     folder = Path(folder)
     meta = read_meta(folder)
     mic = others = None
     try:
+        from meeting_import import needs_reading, read_audio
+        if needs_reading(folder):
+            read_audio(folder, log)
+            meta = read_meta(folder)
         mic = open_track(track_file(folder, "mic") or folder / "mic.wav")
-        others = open_track(track_file(folder, "others") or folder / "others.wav")
+        others_path = track_file(folder, "others")
+        if others_path is None and meta.get("imported"):
+            others = ArrayTrack(np.zeros(0, dtype="<i2"))
+        else:
+            others = open_track(others_path or folder / "others.wav")
         meta["duration_seconds"] = round(max(mic.seconds, others.seconds), 1)
         meta["status"] = "transcribing"
         save_meta(folder, meta)

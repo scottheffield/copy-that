@@ -1183,3 +1183,99 @@ def test_start_with_windows_is_a_general_setting(root):
                and w.cget("text") == "Start CopyThat when Windows starts")
     assert box.cget("state") == "disabled"
     window._win.destroy()
+
+
+def test_import_picks_a_file_names_the_meeting_and_opens_it(root, tmp_path, monkeypatch):
+    """Import… (#45): the file picker, then the dialog with the name filled in, then the
+    new meeting open, reading its file."""
+    import wave
+    from datetime import datetime
+    from tkinter import filedialog
+    import meeting_import
+    from meetings import read_meta
+    from ui.meetings_page import progress_text, stage_text
+
+    source = tmp_path / "phone" / "Voice 001.wav"
+    source.parent.mkdir()
+    with wave.open(str(source), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000), w.writeframes(bytes(32000))
+    root_dir = tmp_path / "meetings"
+
+    class Provider(FakeRecorder):
+        imports = []
+
+        def import_folder(self):
+            return str(source.parent)
+
+        def import_recording(self, path, title, started, duration=None):
+            self.imports.append((path, title, started, duration))
+            return meeting_import.create(root_dir, path, title, started, duration)
+
+        def meeting_progress(self, folder):
+            return "reading", 0.4
+
+        def meeting_in_use(self, folder):
+            return True
+
+    asked = {}
+
+    def pick(**options):
+        asked.update(options)
+        return str(source)
+
+    monkeypatch.setattr(filedialog, "askopenfilename", pick)
+    provider = Provider()
+    window = SettingsWindow(root, {**DEFAULT_CONFIG, "meetings_dir": str(root_dir)}, [], meetings=provider)
+    window.show("Meetings")
+    page = window._meetings_page
+    buttons = [b for b in all_widgets(page._header) if isinstance(b, ctk.CTkButton)]
+    texts = [b.cget("text") for b in buttons]
+    assert "Import…" in texts
+    page._import()
+    root.update()
+    assert asked["initialdir"] == str(source.parent)
+    assert ("Audio recordings", "*.m4a *.mp3 *.wav *.flac") in asked["filetypes"]
+    dialog = next(w for w in root.winfo_children() if hasattr(w, "_import"))
+    assert dialog._name.get() == "Voice 001"
+    assert any(t.endswith("· 0:01") or t.endswith("· 00:01") for t in page_texts(dialog))
+    dialog._name.delete(0, "end")
+    dialog._name.insert(0, "Durable Panel Event")
+    dialog._edit_when()
+    dialog._when.delete(0, "end")
+    dialog._when.insert(0, "Dec 1, 2026 10:06 AM")
+    dialog._import()
+    root.update_idletasks()
+    (path, title, started, duration), = provider.imports
+    assert (title, started, duration) == ("Durable Panel Event", datetime(2026, 12, 1, 10, 6), 1.0)
+    folder = page._detail
+    assert folder.name == "2026-12-01 1006 Durable Panel Event"
+    assert read_meta(folder)["imported"]["name"] == "Voice 001.wav"
+    texts = page_texts(window._pages["Meetings"])
+    assert "Reading the recording" in texts and "40%" in texts
+    assert progress_text(("reading", 0.4)) == "Reading the recording… 40%"
+    assert stage_text(("reading", 0.4)) == "Reading the recording"
+    page._stop_progress()
+    window._win.destroy()
+
+
+def test_import_dialog_wants_a_name_and_a_readable_time(root, tmp_path):
+    from datetime import datetime
+    from ui.import_dialog import import_dialog
+    done = []
+    dialog = import_dialog(root, tmp_path / "Voice 002.m4a",
+                           {"started": datetime(2026, 12, 1, 9, 0), "duration": None},
+                           lambda title, started: done.append((title, started)))
+    root.update()
+    dialog._name.delete(0, "end")
+    dialog._import()
+    assert not done and "Give the meeting a name." in page_texts(dialog)
+    dialog._name.insert(0, "Standup")
+    dialog._edit_when()
+    dialog._when.delete(0, "end")
+    dialog._when.insert(0, "sometime")
+    dialog._import()
+    assert not done and "Type the time like Dec 1, 2026 10:06 AM." in page_texts(dialog)
+    dialog._when.delete(0, "end")
+    dialog._when.insert(0, "12/2/2026 8:15 AM")
+    dialog._import()
+    assert done == [("Standup", datetime(2026, 12, 2, 8, 15))]
