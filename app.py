@@ -855,13 +855,18 @@ class GUIApp:
         return bool(self._engine.active)
 
     def meeting_progress(self, folder):
-        """(stage, fraction) while a meeting's transcript is being finished, its speakers
-        found, or its audio compressed: ("transcribing", 0.4), ("speakers", 0.6),
+        """(stage, fraction) while an imported file is read, a meeting's transcript is being
+        finished, its speakers found, or its audio compressed: ("reading", 0.3),
+        ("transcribing", 0.4), ("speakers", 0.6),
         ("speakers starting", seconds so far) before separation reports a fraction,
         ("speakers waiting", None) in the queue, ("compressing", 0.5); else None."""
         from meetings import transcribe_progress
         from speakers import elapsed, progress
+        from meeting_import import reading_progress
         folder = Path(folder)
+        fraction = reading_progress(folder)
+        if fraction is not None:
+            return "reading", fraction
         fraction = transcribe_progress(folder)
         if fraction is not None:
             return "transcribing", fraction
@@ -1031,6 +1036,55 @@ class GUIApp:
             self._events.put(("action", lambda: self._meeting_done(folder, ok)))
 
         threading.Thread(target=run, name="meeting-retranscribe", daemon=True).start()
+
+    def import_folder(self):
+        """Where Import recording's file picker opens: the last folder picked from."""
+        return self._config.get("meeting_import_dir") or None
+
+    def import_recording(self, source, title, started, duration=None):
+        """Import an audio file as a new meeting (#45): read it, then transcribe and find
+        speakers as Re-transcribe does. Returns the new folder, or None if none was made.
+        A file that can't be read leaves no folder behind and gets a plain message."""
+        import threading
+        from meeting_import import ImportFailed, create, read_audio
+        from meetings import transcribe_folder
+        source = Path(source)
+        self._config["meeting_import_dir"] = str(source.parent)
+        self._save_quietly()
+        try:
+            folder = create(self._config["meetings_dir"], source, title, started, duration)
+        except (OSError, ValueError) as error:
+            log(f"Meeting: could not start an import ({type(error).__name__})")
+            self._import_failed(None, "Couldn't create a folder for the meeting.")
+            return None
+        self._retranscribing.add(folder)
+        log(f"Meeting: importing a {source.suffix} recording into {folder.name}")
+
+        def run():
+            try:
+                read_audio(folder, log)
+            except ImportFailed as error:
+                message = str(error)
+                self._events.put(("action", lambda: self._import_failed(folder, message)))
+                return
+            ok = transcribe_folder(folder, lambda: self._engine.speech_model, lambda: self._engine.active,
+                                   self._config.get("language", "en"), log, lambda: self._closing)
+            self._events.put(("action", lambda: self._meeting_done(folder, ok)))
+
+        threading.Thread(target=run, name="meeting-import", daemon=True).start()
+        self._refresh_meetings()
+        return folder
+
+    def _import_failed(self, folder, message):
+        """An import that couldn't read its file: the half-made meeting goes, and the user hears why."""
+        import shutil
+        if folder is not None:
+            self._retranscribing.discard(folder)
+            shutil.rmtree(folder, ignore_errors=True)
+        self._refresh_meetings()
+        if self._settings_win and self._settings_win.is_open:
+            from ui.dialogs import notice
+            notice(self._root, "Import recording", message)
 
     def _open_meetings_folder(self):
         import os

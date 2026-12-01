@@ -72,6 +72,8 @@ def clock_seconds(stamp):
 def progress_text(progress):
     """The status line for (stage, value) from meeting_progress."""
     stage, value = progress
+    if stage == "reading":
+        return f"Reading the recording\u2026 {int(value * 100)}%"
     if stage == "transcribing":
         return f"Transcribing\u2026 {int(value * 100)}%"
     if stage == "compressing":
@@ -87,12 +89,14 @@ def progress_text(progress):
 
 def progress_fraction(progress):
     """The bar's fraction, or None while there's no real one yet."""
-    return progress[1] if progress[0] in ("transcribing", "speakers", "compressing") else None
+    return progress[1] if progress[0] in ("reading", "transcribing", "speakers", "compressing") else None
 
 
 def stage_text(progress):
     """The progress card's label: what is happening, without the number the bar shows."""
     stage = progress[0]
+    if stage == "reading":
+        return "Reading the recording"
     if stage == "transcribing":
         return "Transcribing"
     if stage == "compressing":
@@ -415,6 +419,10 @@ class MeetingsPage:
                                          font=ctk.CTkFont(size=14, weight="bold"))
             self._record.pack(side="right")
             self._update_record()
+        if self._provider and hasattr(self._provider, "import_recording"):
+            ctk.CTkButton(top, text="Import…", height=34, width=0, command=self._import,
+                          fg_color=theme.SURFACE, hover_color=theme.SELECTED, text_color=theme.TEXT,
+                          border_color=theme.BORDER, border_width=1).pack(side="right", padx=(0, 8))
         row = ctk.CTkFrame(self._header, fg_color="transparent")
         row.pack(fill="x", padx=20, pady=(0, 10))
         folder = ctk.CTkButton(row, text="Folder  \u25be", width=0, height=34, command=self._folder_menu,
@@ -453,6 +461,34 @@ class MeetingsPage:
         else:
             button.configure(text="\u25cf  Record meeting", state="normal", fg_color=theme.ACCENT,
                              hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT)
+
+    def _import(self):
+        """Import recording (#45): pick a file, name the meeting, then it is read and
+        transcribed like any other, with the meeting open to show how far it got."""
+        import meeting_import
+        from tkinter import filedialog
+        self.save_pending()
+        start = getattr(self._provider, "import_folder", lambda: None)()
+        path = filedialog.askopenfilename(parent=self._outer.winfo_toplevel(), title="Import recording",
+                                          filetypes=meeting_import.FILE_TYPES,
+                                          initialdir=start if start and Path(start).is_dir() else None)
+        if not path:
+            return
+        path = Path(path)
+        try:
+            info = meeting_import.probe(path)
+        except OSError:
+            from ui.dialogs import notice
+            notice(self._root, "Import recording", meeting_import.UNREADABLE)
+            return
+        from ui.import_dialog import import_dialog
+
+        def go(title, started):
+            folder = self._provider.import_recording(path, title, started, info.get("duration"))
+            if folder is not None and self._page.winfo_exists():
+                self.show_detail(folder)
+
+        import_dialog(self._root, path, info, go)
 
     def _toggle_record(self):
         self.save_pending()
@@ -790,8 +826,10 @@ class MeetingsPage:
                      state="normal" if text else "disabled")
         self._button(actions, "Open folder", lambda: self._open(folder))
         has_audio = meetings.has_audio(folder)
+        from meeting_import import needs_reading  # An import a quit stopped: Re-transcribe reads it
         self._button(actions, "Re-transcribe", lambda: self._retranscribe(folder), primary=restart,
-                     state="disabled" if busy or not has_audio or not self._provider else "normal")
+                     state="disabled" if busy or not (has_audio or needs_reading(folder))
+                     or not self._provider else "normal")
         # Playable once recorded, and not while the audio is being replaced by its Opus copy.
         playable = has_audio and item["status"] not in ("recording",) and not (
             progress and progress[0] == "compressing")

@@ -24,6 +24,9 @@ comtypes>=1.4  # UI Automation: focused field and caret
 winrt-Windows.Media.Control==3.2.1  # Pause playing media while dictating
 winrt-Windows.Foundation==3.2.1
 winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Media.Transcoding==3.2.1  # Meetings: read imported recordings (#45)
+winrt-Windows.Media.MediaProperties==3.2.1
+winrt-Windows.Storage==3.2.1
 
 # GUI
 pystray>=0.19

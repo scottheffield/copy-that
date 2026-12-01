@@ -79,6 +79,7 @@ DEFAULT_CONFIG = {
     "meeting_speakers": True,        # Label Speaker 1..N in meeting transcripts (#44)
     "meeting_compress_audio": True,  # Replace finished meetings' WAVs with Opus; off keeps the WAVs (#61)
     "meeting_my_name": "",           # The name last given to Me; new meetings use it (#44)
+    "meeting_import_dir": "",        # Where the last imported recording was picked from (#45)
     "meeting_chip_position": None,   # [right, top] in screen px once the chip is dragged
     "meeting_consent_seen": False,   # The consent note shows under the chip until dismissed
     "main_window_page": "Home",      # The last page used; a plain open lands on Home, Settings reopens its last tab
