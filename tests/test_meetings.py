@@ -291,7 +291,7 @@ def test_output_follows_a_switch_portaudio_never_sees(tmp_path):
     from meetings import OutputCapture
     FakePyAudio.instances, FakeSpeaker.current = [], "Speakers (EMEET)"
     track = WavTrack(tmp_path / "others.wav")
-    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker)
+    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker, active_speakers=FakeLevels)
     output.start()
     assert output.name == "Speakers (EMEET)"
     FakeSpeaker.current = "Speakers (Laptop)"
@@ -308,7 +308,7 @@ def test_output_plugged_in_mid_meeting_restarts_portaudio(tmp_path):
     from meetings import OutputCapture
     FakePyAudio.instances, FakeSpeaker.current = [], "Speakers (EMEET)"
     track = WavTrack(tmp_path / "others.wav")
-    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker)
+    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker, active_speakers=FakeLevels)
     output.start()
     FakePyAudio.plugged = FakePyAudio.plugged + ["Headphones (USB)"]
     try:
@@ -326,7 +326,7 @@ def test_output_that_cannot_be_recorded_is_reported(tmp_path):
     from meetings import OutputCapture
     FakePyAudio.instances, FakeSpeaker.current = [], "Speakers (EMEET)"
     track = WavTrack(tmp_path / "others.wav")
-    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker)
+    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker, active_speakers=FakeLevels)
     output.start()
     FakeSpeaker.current = "Bluetooth (gone)"
     output._follow(FakeSpeaker())
@@ -339,6 +339,139 @@ def test_output_that_cannot_be_recorded_is_reported(tmp_path):
     output._stop.set()
     output.stop()
     track.close()
+
+
+class FakeLevels:
+    """Windows' per-speaker meters as OutputCapture reads them."""
+    readings = []
+
+    def read(self):
+        return list(FakeLevels.readings)
+
+
+def _levels(**peaks):
+    """_levels(EMEET=(0.2, True), Laptop=0.0): name -> peak, or (peak, call program playing)."""
+    from audio_endpoints import SpeakerReading
+    out = []
+    for name, value in peaks.items():
+        peak, call = value if isinstance(value, tuple) else (value, False)
+        out.append(SpeakerReading(f"Speakers ({name})", peak, call))
+    return out
+
+
+def test_first_speaker_is_the_one_the_call_plays_on():
+    from meetings import SpeakerChooser
+    choose = SpeakerChooser().first
+    # Meet on the EMEET, Windows' default still the laptop from music earlier.
+    assert choose("Speakers (Laptop)", _levels(Laptop=0.3, EMEET=(0.0, True))) == "Speakers (EMEET)"
+    assert choose("Speakers (EMEET)", _levels(Laptop=(0.3, True), EMEET=(0.0, True))) == "Speakers (EMEET)"
+    assert choose("Speakers (Laptop)", _levels(Laptop=0.0, EMEET=0.3)) == "Speakers (Laptop)"
+
+
+def _run(chooser, current, readings, times):
+    for _ in range(times):
+        pick = chooser.next(current, readings)
+        if pick:
+            return pick
+    return None
+
+
+def test_silent_speaker_gives_way_to_one_with_sound():
+    from meetings import SpeakerChooser
+    chooser = SpeakerChooser()
+    talking = _levels(Laptop=0.0, EMEET=(0.2, True))
+    assert _run(chooser, "Speakers (Laptop)", talking, SpeakerChooser.HOLD + 2) == "Speakers (EMEET)"
+    # Right after a switch it holds, even if the new speaker goes quiet.
+    quiet = _levels(Laptop=(0.2, True), EMEET=0.0)
+    assert _run(chooser, "Speakers (EMEET)", quiet, SpeakerChooser.HOLD - 1) is None
+
+
+def test_a_pause_in_the_call_does_not_switch():
+    from meetings import SpeakerChooser
+    chooser = SpeakerChooser()
+    talking = _levels(EMEET=(0.2, True), Laptop=0.0)
+    pause = _levels(EMEET=(0.0, True), Laptop=0.0)
+    assert _run(chooser, "Speakers (EMEET)", talking, 25) is None
+    assert _run(chooser, "Speakers (EMEET)", pause, SpeakerChooser.SILENT_FOR - 1) is None
+
+
+def test_music_elsewhere_does_not_pull_the_call_away():
+    from meetings import SpeakerChooser
+    chooser = SpeakerChooser()
+    music = _levels(EMEET=(0.0, True), Laptop=0.3)  # Call is quiet, music plays on the laptop
+    assert _run(chooser, "Speakers (EMEET)", music, 40) is None
+
+
+def test_a_video_in_another_tab_does_not_pull_the_call_away():
+    from meetings import SpeakerChooser
+    chooser = SpeakerChooser()
+    assert _run(chooser, "Speakers (EMEET)", _levels(EMEET=(0.2, True), Laptop=0.0), 25) is None
+    # Meet goes quiet on the EMEET while a browser video plays on the laptop.
+    assert _run(chooser, "Speakers (EMEET)", _levels(EMEET=(0.0, True), Laptop=(0.3, True)), 60) is None
+
+
+def test_output_starts_on_the_call_speaker_and_stays_there(tmp_path):
+    from meetings import OutputCapture
+    FakePyAudio.instances, FakeSpeaker.current = [], "Speakers (Laptop)"
+    FakeLevels.readings = _levels(Laptop=0.0, EMEET=(0.0, True))
+    track = WavTrack(tmp_path / "others.wav")
+    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker,
+                           active_speakers=FakeLevels)
+    try:
+        output.start()
+        assert output.name == "Speakers (EMEET)"
+        for _ in range(40):  # The unchanged default must not pull it back
+            output._follow(FakeSpeaker(), FakeLevels())
+        assert output.name == "Speakers (EMEET)"
+        # Windows' default changing is still followed.
+        FakeSpeaker.current = "Speakers (EMEET)"
+        output._follow(FakeSpeaker(), FakeLevels())
+        FakeSpeaker.current = "Speakers (Laptop)"
+        output._follow(FakeSpeaker(), FakeLevels())
+        assert output.name == "Speakers (Laptop)"
+    finally:
+        FakeSpeaker.current, FakeLevels.readings = "Speakers (EMEET)", []
+        output._stop.set()
+        output.stop()
+        track.close()
+
+
+def test_output_moves_to_the_speaker_that_is_playing(tmp_path):
+    from meetings import OutputCapture, SpeakerChooser
+    FakePyAudio.instances, FakeSpeaker.current = [], "Speakers (Laptop)"
+    FakeLevels.readings = _levels(Laptop=0.0, EMEET=0.0)
+    track = WavTrack(tmp_path / "others.wav")
+    output = OutputCapture(track, log=lambda m: None, pa_module=FakePyAudio, default_speaker=FakeSpeaker,
+                           active_speakers=FakeLevels)
+    try:
+        output.start()
+        assert output.name == "Speakers (Laptop)"
+        FakeLevels.readings = _levels(Laptop=0.0, EMEET=(0.2, True))  # Dane starts talking
+        for _ in range(SpeakerChooser.HOLD + 2):
+            output._follow(FakeSpeaker(), FakeLevels())
+        assert output.name == "Speakers (EMEET)"
+        assert output.devices == ["Speakers (Laptop)", "Speakers (EMEET)"]
+    finally:
+        FakeSpeaker.current, FakeLevels.readings = "Speakers (EMEET)", []
+        output._stop.set()
+        output.stop()
+        track.close()
+
+
+def test_talking_with_nothing_from_the_other_side_is_flagged():
+    from meetings import OTHERS_QUIET_SECONDS, Level
+    mic, output = type("C", (), {})(), type("C", (), {})()
+    mic.level, output.level, mic.silent, output.lost = Level(), Level(), False, False
+    session = type("S", (), {"mic": mic, "output": output, "muted": False, "_t0": 1000.0,
+                             "_others_quiet": MeetingSession._others_quiet})()
+    late = 1000.0 + OTHERS_QUIET_SECONDS + 5
+    mic.level.last_heard = late - 2
+    assert session._others_quiet(now=late)
+    assert not session._others_quiet(now=1000.0 + 10)   # Too early to tell
+    output.level.last_heard = late - 20
+    assert not session._others_quiet(now=late)          # They spoke recently
+    output.level.last_heard, mic.level.last_heard = None, late - OTHERS_QUIET_SECONDS - 1
+    assert not session._others_quiet(now=late)          # Nobody has talked: a quiet room, not a fault
 
 
 def test_mic_and_speaker_on_one_device_need_no_hint():

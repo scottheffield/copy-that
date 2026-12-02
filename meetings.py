@@ -38,6 +38,7 @@ STATUSES = ("recording", "transcribing", "done", "failed", "interrupted")
 SILENCE_RMS = 0.003      # Below this, a 100 ms block counts as silent
 DITHER_RMS = 0.0003      # Noise the model hears with meeting audio (about -70 dB); measured best of 1e-5 to 1e-3
 HEARD_FRACTION = 0.01    # Others counts as heard when 1% of its blocks have sound
+OTHERS_QUIET_SECONDS = 60  # Warn when you've talked but nothing came from the other side this long
 UTTERANCE_GAP = 1.5      # Seconds of silence that end a transcript line
 DICTATION_MARGIN = 0.3   # Seconds of mic left out before and after a dictation take
 MUTE_MARKER_SECONDS = 5  # A manual mute at least this long is marked in the transcript
@@ -321,6 +322,7 @@ class Level:
         self.rms = 0.0
         self.blocks = 0
         self.heard = 0
+        self.last_heard = None  # time.monotonic() of the last block with sound
 
     def add(self, samples):
         if not len(samples):
@@ -329,6 +331,7 @@ class Level:
         self.blocks += 1
         if self.rms >= SILENCE_RMS:
             self.heard += 1
+            self.last_heard = time.monotonic()
 
     @property
     def heard_fraction(self):
@@ -550,6 +553,64 @@ class MicCapture:
             self._writer.join(2)
 
 
+class SpeakerChooser:
+    """Which speaker the call is playing on, from Windows' per-speaker meters.
+
+    The call app can play on a different speaker than Windows' default (Teams and
+    Meet have their own setting), and then the default records silence. At the start,
+    a speaker with a call program (a call app or a browser) playing on it wins over a
+    default without one. During the meeting, when the recorded speaker has been silent
+    for a while and another one has sound, switch to it, but never from a speaker with
+    a call program to one without (music on the laptop must not pull the recording away),
+    and never from a speaker that has already carried sound from a call program in this
+    meeting (a YouTube tab elsewhere must not pull it away during a pause).
+    """
+
+    SOUND = 0.01      # Peak level (0-1) that counts as sound
+    SILENT_FOR = 10   # Readings of silence on the recorded speaker before looking elsewhere (5 s)
+    HEARD = 3         # Readings with sound, within SILENT_FOR, that the other speaker needs
+    HOLD = 20         # Readings after a switch before another one (10 s)
+
+    def __init__(self):
+        self._sound = {}  # name -> recent readings, True where there was sound
+        self._carried = set()  # Speakers that have played sound with a call program on them
+        self._since_switch = self.HOLD
+
+    def first(self, default, readings):
+        calls = [r for r in readings if r.call_app]
+        if not calls or any(r.name == default for r in calls):
+            return default
+        return max(calls, key=lambda r: r.peak).name
+
+    def switched(self):
+        self._since_switch = 0
+
+    def next(self, current, readings):
+        """A speaker to switch to, or None to stay."""
+        self._since_switch += 1
+        for r in readings:
+            recent = self._sound.setdefault(r.name, [])
+            recent.append(r.peak >= self.SOUND)
+            del recent[:-self.SILENT_FOR]
+            if r.call_app and r.peak >= self.SOUND:
+                self._carried.add(r.name)
+        by_name = {r.name: r for r in readings}
+        if self._since_switch < self.HOLD or current not in by_name:
+            return None
+        if any(self._sound[current]) or len(self._sound[current]) < self.SILENT_FOR:
+            return None
+        here = by_name[current]
+        if here.call_app and current in self._carried:
+            return None
+        candidates = [r for r in readings if r.name != current and sum(self._sound[r.name]) >= self.HEARD
+                      and (r.call_app or not here.call_app)]
+        if not candidates:
+            return None
+        best = max(candidates, key=lambda r: (r.call_app, sum(self._sound[r.name])))
+        self.switched()
+        return best.name
+
+
 class OutputCapture:
     """What the laptop plays, through PyAudioWPatch's WASAPI loopback.
 
@@ -561,18 +622,22 @@ class OutputCapture:
     It follows a change of Windows' default output. PortAudio reads its device
     list once, so the current default comes from Windows (audio_endpoints),
     and PortAudio is restarted on a switch so a newly plugged device is found.
+    It also follows the call when it plays on another speaker (SpeakerChooser).
     """
 
     FOLLOW_SECONDS = 0.5
     STALL_SECONDS = 0.4
 
-    def __init__(self, track, log=print, pa_module=None, default_speaker=None):
+    def __init__(self, track, log=print, pa_module=None, default_speaker=None, active_speakers=None):
         self.track, self.level, self._log = track, Level(), log
         self.devices = []  # Every output recorded from, in order
         self.name = None
         self.lost = False  # True while the default output can't be recorded
         self._pa_module = pa_module
         self._speaker_factory = default_speaker
+        self._speakers_factory = active_speakers
+        self._chooser = SpeakerChooser()
+        self._last_default = None
         self._pa = None
         self._stream = None
         self._resample = None
@@ -590,12 +655,36 @@ class OutputCapture:
         from audio_endpoints import DefaultSpeaker
         return DefaultSpeaker()
 
+    def _speakers(self):
+        """A reader of every speaker's level for the calling thread, or None."""
+        try:
+            if self._speakers_factory is not None:
+                return self._speakers_factory()
+            from audio_endpoints import ActiveSpeakers
+            return ActiveSpeakers()
+        except Exception as error:
+            self._log(f"Meeting: can't read speaker levels ({type(error).__name__})")
+            return None
+
+    def _first_speaker(self):
+        """The default output, unless the call is plainly playing on another speaker."""
+        default = self._last_default = self._speaker().name()
+        speakers = self._speakers()
+        try:
+            name = self._chooser.first(default, speakers.read()) if speakers else default
+        except Exception as error:
+            self._log(f"Meeting: can't read speaker levels ({type(error).__name__})")
+            name = default
+        if name != default:
+            self._log("Meeting: a call program plays on another speaker than the default; recording that one")
+        return name
+
     def start(self):
         if self._pa_module is None:
             import pyaudiowpatch
             self._pa_module = pyaudiowpatch
         self._pa = self._pa_module.PyAudio()
-        self._open(self._speaker().name())
+        self._open(self._first_speaker())
         self._started = time.monotonic()
         self._thread.start()
 
@@ -650,13 +739,14 @@ class OutputCapture:
         except Exception as error:
             speaker = None
             self._log(f"Meeting: can't watch the default output ({type(error).__name__})")
+        speakers = self._speakers()
         next_check = time.monotonic() + self.FOLLOW_SECONDS
         while not self._stop.wait(0.1):
             self._flush()
             if speaker is None or time.monotonic() < next_check:
                 continue
             next_check = time.monotonic() + self.FOLLOW_SECONDS
-            self._follow(speaker)
+            self._follow(speaker, speakers)
         self._flush()
         if com is not None:
             try:
@@ -664,17 +754,33 @@ class OutputCapture:
             except Exception:
                 pass
 
-    def _follow(self, speaker):
-        """Switch to Windows' default output if it changed, or retry one that failed."""
+    def _follow(self, speaker, speakers=None):
+        """Switch to Windows' default output if it changed, retry one that failed,
+        or move to the speaker the call is playing on."""
         try:
-            name = speaker.name()
+            default = speaker.name()
         except Exception as error:
             self._log(f"Meeting: could not read the default output ({type(error).__name__})")
             return
+        name = None
+        if default and default != self._last_default:
+            self._last_default = name = default
+            self._chooser.switched()
+            if name != self.name:
+                self._log("Meeting: default output changed; following it")
+        elif self.lost:
+            name = self.name
+        elif speakers is not None:
+            try:
+                name = self._chooser.next(self.name, speakers.read())
+            except Exception as error:
+                if not getattr(self, "_levels_failed", False):
+                    self._log(f"Meeting: can't read speaker levels ({type(error).__name__})")
+                self._levels_failed = True
+            if name:
+                self._log("Meeting: no sound on the recorded speaker but another one is playing; switching to it")
         if not name or (name == self.name and not self.lost):
             return
-        if name != self.name:
-            self._log("Meeting: default output changed; following it")
         self._close_stream()
         self._flush()
         try:
@@ -1304,7 +1410,19 @@ class MeetingSession:
             return "Not recording the other side"
         if self.muted:
             return None
-        return "No sound from your mic" if getattr(self.mic, "silent", False) else None
+        if getattr(self.mic, "silent", False):
+            return "No sound from your mic"
+        return "Not hearing the other side" if self._others_quiet() else None
+
+    def _others_quiet(self, now=None):
+        """True when you've talked within OTHERS_QUIET_SECONDS but nothing came from the other side."""
+        t0 = getattr(self, "_t0", None)
+        now = time.monotonic() if now is None else now
+        if t0 is None or now - t0 < OTHERS_QUIET_SECONDS:
+            return False
+        others = self.output.level.last_heard or t0
+        me = self.mic.level.last_heard
+        return now - others >= OTHERS_QUIET_SECONDS and me is not None and now - me < OTHERS_QUIET_SECONDS
 
     def start(self):
         self.mic.start()
