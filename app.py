@@ -857,7 +857,8 @@ class GUIApp:
     def meeting_progress(self, folder):
         """(stage, fraction) while an imported file is read, a meeting's transcript is being
         finished, its speakers found, or its audio compressed: ("reading", 0.3),
-        ("transcribing", 0.4), ("speakers", 0.6),
+        ("transcribing", 0.4), ("transcribing", None) after Re-transcribe is clicked
+        and before a fraction exists, ("speakers", 0.6),
         ("speakers starting", seconds so far) before separation reports a fraction,
         ("speakers waiting", None) in the queue, ("compressing", 0.5); else None."""
         from meetings import transcribe_progress
@@ -870,6 +871,9 @@ class GUIApp:
         fraction = transcribe_progress(folder)
         if fraction is not None:
             return "transcribing", fraction
+        if folder in self._retranscribing:
+            # The page draws in the click, before finish() has a fraction to report.
+            return "transcribing", None
         compressing = self._compressing
         if compressing and compressing[0] == folder:
             return "compressing", compressing[1]
