@@ -820,7 +820,8 @@ class MeetingsPage:
         actions = FlowRow(head)
         actions.pack(fill="x", padx=20, pady=(0, 8))
         # Greyed while busy, so the progress bar is the only accent on the page.
-        copy = self._button(actions, "Copy as Markdown", None, primary=not restart,
+        # The path, not the text: a transcript goes to an agent on this machine to read.
+        copy = self._button(actions, "Copy transcript path", None, primary=not restart,
                             state="normal" if text and not busy else "disabled")
         copy.configure(command=lambda: self._copy(folder, copy))
         self._button(actions, "Rename", lambda: (entry.focus_set(), entry.select_range(0, "end")))
@@ -906,9 +907,10 @@ class MeetingsPage:
             self._page.after_idle(lambda: self._page.winfo_exists() and self.render(keep_scroll=True))
 
     def _copy(self, folder, button):
-        text = meetings.read_transcript(folder)
-        if not text:
+        """Put the transcript's path on the clipboard, quoted like Explorer's Copy as path."""
+        if not meetings.read_transcript(folder):
             return
+        text = f'"{folder / "transcript.md"}"'
         try:
             import pyperclip
             pyperclip.copy(text)
@@ -916,7 +918,7 @@ class MeetingsPage:
             self._root.clipboard_clear()
             self._root.clipboard_append(text)
         button.configure(text="Copied")
-        button.after(1200, lambda: button.configure(text="Copy as Markdown") if button.winfo_exists() else None)
+        button.after(1200, lambda: button.configure(text="Copy transcript path") if button.winfo_exists() else None)
 
     def _retranscribe(self, folder):
         def go():

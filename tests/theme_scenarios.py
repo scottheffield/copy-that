@@ -646,7 +646,7 @@ def test_retranscribing_meeting_shows_percent_and_explains_the_old_transcript(ro
     assert "9%" in texts and "Hello there." in texts
     assert any(t.startswith("Re-transcribing… The transcript below is the previous one") for t in texts)
     copy = [b for b in all_widgets(window._pages["Meetings"])
-            if isinstance(b, ctk.CTkButton) and b.cget("text") == "Copy as Markdown"]
+            if isinstance(b, ctk.CTkButton) and b.cget("text") == "Copy transcript path"]
     assert copy and copy[0].cget("state") == "disabled"
     assert copy[0].cget("fg_color") != theme.ACCENT  # Outlined while disabled, not washed-out blue
     window._meetings_page._stop_progress()
@@ -807,7 +807,7 @@ def test_unfinished_speakers_point_to_re_transcribe(root, tmp_path):
     assert any(t.startswith("Finding speakers didn't finish") for t in texts)
     buttons = {b.cget("text"): b for b in all_widgets(window._pages["Meetings"]) if isinstance(b, ctk.CTkButton)}
     assert buttons["Re-transcribe"].cget("fg_color") == theme.ACCENT
-    assert buttons["Copy as Markdown"].cget("fg_color") != theme.ACCENT
+    assert buttons["Copy transcript path"].cget("fg_color") != theme.ACCENT
     window._win.destroy()
 
 
