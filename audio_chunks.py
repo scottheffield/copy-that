@@ -46,6 +46,125 @@ def sounding_blocks(samples, sample_rate, threshold):
     return rms >= threshold
 
 
+def loud_gaps(words, samples, offset, sample_rate, threshold, min_gap=4.0, reach=WORD_REACH):
+    """Loud stretches with no word nearby, as (start, end) in seconds.
+
+    A speech model can return nothing for a whole window when a loud burst sits
+    in it, while the same audio in a shorter slice transcribes. Callers re-decode
+    these stretches. reach is how far around a word still counts as covered."""
+    loud = sounding_blocks(samples, sample_rate, threshold)
+    if not len(loud):
+        return []
+    before, after = reach
+    covered = np.zeros(len(loud), dtype=bool)
+    for word in words:
+        first = int((word.time - offset - before) / BLOCK_SECONDS)
+        last = int((word.time - offset + after) / BLOCK_SECONDS)
+        covered[max(0, first):min(len(loud), max(0, last) + 1)] = True
+    gaps, i, n = [], 0, len(loud)
+    while i < n:
+        if loud[i] and not covered[i]:
+            j = i + 1
+            while j < n and loud[j] and not covered[j]:
+                j += 1
+            if (j - i) * BLOCK_SECONDS >= min_gap:
+                gaps.append((offset + i * BLOCK_SECONDS, offset + j * BLOCK_SECONDS))
+            i = j
+        else:
+            i += 1
+    return gaps
+
+
+def _word_key(word):
+    return re.sub(r"[^\w']", "", word.text.casefold())
+
+
+def drop_echoed_prefix(existing, new, step=2.0, slack=1.0, min_run=4):
+    """Drop the start of a later slice when it repeats the phrase just heard.
+
+    Overlapping slices hear the shared audio twice and often time the second
+    copy about one step later. A repeated phrase with other words in between,
+    such as a saying, is not a prefix of the new slice and stays."""
+    if not existing or not new:
+        return list(new)
+    limit = min(len(existing), len(new), 16)
+    for size in range(limit, min_run - 1, -1):
+        pairs = list(zip(existing[-size:], new[:size]))
+        if any(_word_key(a) != _word_key(b) for a, b in pairs):
+            continue
+        deltas = [b.time - a.time for a, b in pairs]
+        if max(deltas) - min(deltas) > 0.8:
+            continue
+        if all(step - slack <= delta <= step + slack for delta in deltas):
+            return list(new[size:])
+    return list(new)
+
+
+def collapse_adjacent_echo(words, step=2.0, slack=1.0, min_run=4):
+    """Drop a phrase repeated immediately, when the copy is about one slice step later.
+
+    A saying that repeats a few words with other words between them does not match,
+    so both copies stay."""
+    kept = list(words)
+    changed = True
+    while changed:
+        changed = False
+        keys = [_word_key(word) for word in kept]
+        for size in range(min(12, len(kept) // 2), min_run - 1, -1):
+            for i in range(len(kept) - 2 * size + 1):
+                if keys[i:i + size] != keys[i + size:i + 2 * size]:
+                    continue
+                deltas = [kept[i + size + k].time - kept[i + k].time for k in range(size)]
+                if max(deltas) - min(deltas) > 0.8:
+                    continue
+                if all(step - slack <= delta <= step + slack for delta in deltas):
+                    del kept[i + size:i + 2 * size]
+                    changed = True
+                    break
+            if changed:
+                break
+    return kept
+
+
+def keep_one_hearing(existing, new, near=0.25):
+    """Where two slices timed the same moment, keep the hearing with more words.
+
+    Different words at the same time are two transcripts of one stretch, not two
+    things that were said. The phrase runs on from the clash until the words
+    space out. Words outside that moment stay from both."""
+    if not existing or not new:
+        return merge_words(existing, new)
+    clashing = [i for i, word in enumerate(new)
+                if any(abs(word.time - other.time) <= near for other in existing)]
+    if not clashing:
+        return merge_words(existing, new)
+    start = end = clashing[0]
+    while end + 1 < len(new) and new[end + 1].time - new[end].time <= 0.6:
+        end += 1
+    phrase = new[start:end + 1]
+    first, last = phrase[0].time - near, phrase[-1].time
+    covered = [word for word in existing if first <= word.time <= last]
+    if len(phrase) > len(covered):
+        drop = {(word.time, word.text) for word in covered}
+        kept = [word for word in existing if (word.time, word.text) not in drop]
+        return merge_words(kept, new)
+    drop = {(word.time, word.text) for word in phrase}
+    kept = [word for word in new if (word.time, word.text) not in drop]
+    return merge_words(existing, kept)
+
+
+def merge_words(*groups):
+    """Words from several passes, in time order, without a repeated word at the same moment."""
+    words = sorted((word for group in groups for word in group), key=lambda word: word.time)
+    kept = []
+    for word in words:
+        key = _word_key(word)
+        if kept and abs(word.time - kept[-1].time) <= 0.3 and key == _word_key(kept[-1]):
+            continue
+        kept.append(word)
+    return kept
+
+
 def drop_silent_words(words, samples, offset, sample_rate, threshold):
     """words without the ones that have no sound near them. A speech model asked about
     silence can still answer, often with a short phrase in another language; those words
@@ -111,6 +230,9 @@ class WindowedTranscript:
         self.silence = None
         self.dither = None
         self._after_silence = False  # The last window was skipped, so there is no overlap to stitch
+        # Re-decode loud stretches the window left blank. A long clip that contains a
+        # burst often returns nothing, while the same audio in a shorter slice does not.
+        self.fill_gaps = False
 
     def _heard(self, samples, start):
         """samples as the model hears them: with the dither, seeded by position, so a
@@ -146,8 +268,12 @@ class WindowedTranscript:
             start = self._start
             end = _window_end(audio, start, self.sample_rate, self._length)
             words, silent = self._recognize(audio[start:end], start)
+            if not silent and self.fill_gaps and self.silence is not None:
+                words = self._fill_gaps(audio, start, end, words)
             if not silent:
                 self.words = self._join(words, start)
+                if self.fill_gaps:
+                    self.words = collapse_adjacent_echo(self.words)
             self._previous_end, self._after_silence = end, silent
             added += 1
             if end == len(audio):
@@ -162,6 +288,46 @@ class WindowedTranscript:
     def position(self):
         """Samples recognized so far (the start of the next window)."""
         return self._start
+
+    def _fill_gaps(self, audio, start, end, words):
+        """Recognize loud stretches this window left blank, splitting until a slice speaks.
+
+        A short hole has to come back as a phrase. One or two words there are usually
+        the model guessing at room noise, and they stay out."""
+        gaps = loud_gaps(words, audio[start:end], start / self.sample_rate,
+                         self.sample_rate, self.silence, min_gap=2.0, reach=(0.2, 0.3))
+        for begin, finish in gaps:
+            gs = max(start, int(round(begin * self.sample_rate)))
+            ge = min(end, int(round(finish * self.sample_rate)))
+            if ge - gs < int(2.0 * self.sample_rate):
+                continue
+            extra = self._decode_span(audio, gs, ge)
+            if finish - begin >= 6 or len(extra) >= 6:
+                words = keep_one_hearing(words, drop_echoed_prefix(words, extra))
+        return words
+
+    def _decode_span(self, audio, start, end):
+        """A loud hole. Longer holes are read in overlapping 4-second slices.
+
+        One cut through the middle can land in the sentence and both halves come
+        back empty. A slice has to return a phrase; a couple of words is noise."""
+        if end <= start:
+            return []
+        if end - start < int(6 * self.sample_rate):
+            extra, silent = self._recognize(audio[start:end], start)
+            return [] if silent else extra
+        step, width = int(2 * self.sample_rate), int(4 * self.sample_rate)
+        found, pos = [], start
+        while pos < end:
+            ge = min(end, pos + width)
+            if ge - pos >= int(2 * self.sample_rate):
+                extra, silent = self._recognize(audio[pos:ge], pos)
+                if not silent and len(extra) >= 6:
+                    found = keep_one_hearing(found, drop_echoed_prefix(found, extra))
+            if ge == end:
+                break
+            pos += step
+        return found
 
     def preview(self, audio):
         """Final windows plus a provisional pass over the open tail; commits nothing."""
@@ -221,6 +387,10 @@ def stitch_overlap(left, right, overlap_start, overlap_end, edge=0.5):
         i, j = min(anchors, key=lambda pair: abs(left[pair[0]].time - middle))
         # The right window heard what follows the anchor, so its punctuation wins.
         return left[:i] + right[j:]
+    if right and right[0].time > overlap_start + 0.2:
+        # The next pass began after the shared band (a sparse retry), so
+        # keep the previous window's tail instead of clipping at overlap_end.
+        return stitch_timed(left, right)
     kept = [word for word in left if word.time < overlap_end - edge]
     cutoff = kept[-1].time if kept else overlap_start
     # Emission times jitter by about one encoder frame between windows.

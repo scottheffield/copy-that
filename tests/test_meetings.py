@@ -171,7 +171,8 @@ def test_dictation_starting_mid_meeting_cancels_the_window(tmp_path):
     assert model.windows == 1 and not model.infer_lock.locked()
     busy[0] = False
     assert transcriber.step(model, "en", final=True)
-    assert [w.text for w in transcriber.words][:1] == ["w1"]
+    # The cancelled window is redone, so its word is the retry, not the abandoned pass.
+    assert [w.text for w in transcriber.words][:1] == ["w2"]
 
 
 def test_model_without_word_times_still_transcribes(tmp_path):

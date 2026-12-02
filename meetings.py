@@ -755,6 +755,7 @@ class TrackTranscriber:
         # Faint noise for the model only: a speakerphone mic drops to exact zeros between
         # phrases, and the model then loses whole short phrases of speech.
         self._transcript.dither = DITHER_RMS
+        self._transcript.fill_gaps = True
 
     def step(self, model, language, final=False):
         """One pass if the model is free. True when the track is fully transcribed."""

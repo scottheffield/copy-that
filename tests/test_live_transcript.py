@@ -115,6 +115,54 @@ def test_live_session_skips_while_an_earlier_take_holds_the_model():
     assert live.finish(audio)
 
 
+def loud(seconds, seed=0):
+    return np.random.default_rng(seed).uniform(-0.2, 0.2, int(seconds * SR)).astype(np.float32)
+
+
+def test_a_loud_window_that_returns_nothing_is_split_until_it_speaks():
+    """A burst inside a long window can make the model return nothing for all of it."""
+    calls = []
+
+    def transcribe(samples, offset):
+        calls.append(len(samples) / SR)
+        if len(samples) > 8 * SR:
+            return []
+        return [TimedWord(f"kept{i}", offset + 0.3 + i * 0.3) for i in range(6)]
+
+    meeting = WindowedTranscript(transcribe)
+    meeting.silence = 0.003
+    meeting.fill_gaps = True
+    meeting.advance(loud(20), final=True)
+    assert any(word.text == "kept0" for word in meeting.words)
+    assert calls[0] > 8 and any(length <= 8 for length in calls[1:])
+
+
+def test_a_short_hole_keeps_a_phrase_and_drops_a_blurt():
+    def texts(phrase):
+        def transcribe(samples, offset):
+            if len(samples) > 8 * SR:
+                return [TimedWord("edge", offset + t) for t in (0.2, 5.0, 10.0)]
+            return [TimedWord(word, offset + 0.2 + i * 0.3) for i, word in enumerate(phrase)]
+
+        meeting = WindowedTranscript(transcribe)
+        meeting.silence = 0.003
+        meeting.fill_gaps = True
+        meeting.advance(loud(14), final=True)
+        return [word.text for word in meeting.words]
+
+    assert "customers" in texts("our customers were effectively asking for this".split())
+    assert "oh" not in texts(["oh", "see"])
+
+
+def test_fill_gaps_does_not_redecode_a_window_that_already_has_words():
+    calls = []
+    meeting = WindowedTranscript(fake_window(calls))
+    meeting.silence = 0.003
+    meeting.fill_gaps = True
+    meeting.advance(loud(10), final=True)
+    assert len(calls) == 1
+
+
 def test_silence_skips_silent_windows_and_drops_words_on_silence():
     """A listener's mic is silent for long stretches; the model invents words there."""
     audio = np.concatenate([speechlike(10, seed=1), np.zeros(40 * SR, dtype=np.float32), speechlike(10, seed=2)])

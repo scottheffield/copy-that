@@ -1,5 +1,8 @@
 import numpy as np
-from audio_chunks import windows, stitch, stitch_timed, stitch_overlap, TimedWord
+from audio_chunks import (
+    windows, stitch, stitch_timed, stitch_overlap, TimedWord,
+    drop_echoed_prefix, merge_words, collapse_adjacent_echo, keep_one_hearing,
+)
 
 
 def test_continuous_minute_has_no_gaps_and_all_windows_fit():
@@ -84,8 +87,50 @@ def test_overlap_drops_a_clipped_word_at_the_left_edge():
     assert text == "please deploy the staging build"
 
 
+def test_overlap_keeps_the_left_tail_when_the_right_pass_skips_the_shared_band():
+    left = timed("please come invite your friends as well thanks", 107.0, 0.35)
+    right = timed("and we will see you there", 110.6, 0.35)
+    text = " ".join(w.text for w in stitch_overlap(left, right, 108.0, 110.5))
+    assert "thanks" in text and "and we will" in text
+
+
 def test_overlap_takes_punctuation_from_the_window_that_heard_what_follows():
     left = timed("it's not obvious.", 21.0, 0.4)
     right = timed("it's not obvious what that means", 21.05, 0.4)
     text = " ".join(w.text for w in stitch_overlap(left, right, 20.2, 22.7))
     assert text == "it's not obvious what that means"
+
+
+def test_a_slice_that_repeats_the_phrase_just_heard_is_trimmed():
+    heard = timed("you should start there", 10.0, 0.4)
+    again = timed("you should start there and then continue", 11.8, 0.4)
+    kept = merge_words(heard, drop_echoed_prefix(heard, again))
+    assert [word.text for word in kept] == "you should start there and then continue".split()
+
+
+def test_a_saying_that_repeats_a_few_words_is_kept():
+    saying = timed("rise to the level of your goals you fall to the level of your systems", 10.0, 0.4)
+    assert drop_echoed_prefix(saying[:7], saying[7:]) == saying[7:]
+    assert collapse_adjacent_echo(saying) == saying
+
+
+def test_two_hearings_of_one_moment_keep_the_longer_phrase():
+    heard = timed("we also are thanking", 1.0, 0.3)
+    other = timed("Thank you to our host", heard[-1].time + 0.16, 0.16)
+    kept = keep_one_hearing(heard, other)
+    text = " ".join(word.text for word in kept)
+    assert "thanking" not in text and "Thank you to our host" in text
+    assert text.startswith("we also are")
+
+
+def test_a_later_slice_that_does_not_overlap_is_appended():
+    heard = timed("we also are thanking", 1.0, 0.3)
+    later = timed("and then we continued", heard[-1].time + 1.0, 0.3)
+    kept = keep_one_hearing(heard, later)
+    assert [word.text for word in kept] == [word.text for word in heard + later]
+
+
+def test_an_immediate_echo_one_step_later_is_collapsed():
+    words = timed("you should start there you should start there and I would say", 10.0, 0.45)
+    kept = collapse_adjacent_echo(words)
+    assert [word.text for word in kept] == "you should start there and I would say".split()
