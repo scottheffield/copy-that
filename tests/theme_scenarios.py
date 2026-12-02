@@ -653,6 +653,33 @@ def test_retranscribing_meeting_shows_percent_and_explains_the_old_transcript(ro
     window._win.destroy()
 
 
+def test_retranscribe_shows_the_bar_before_a_percentage(root, tmp_path):
+    folder = make_meeting(tmp_path, "2026-11-25 1030", "2026-11-25T10:30:00", "Call",
+                          lines=[("Me", "Hello there.")])
+    from meetings import read_meta, write_meta
+    meta = read_meta(folder)
+    meta["status"] = "transcribing"
+    write_meta(folder, meta)
+
+    class Waiting(FakeMeetings):
+        def meeting_in_use(self, folder):
+            return True
+
+        def meeting_progress(self, folder):
+            return "transcribing", None
+
+    window = SettingsWindow(root, {**DEFAULT_CONFIG, "meetings_dir": str(tmp_path)}, [], meetings=Waiting())
+    window.show("Meetings")
+    window._meetings_page.show_detail(folder)
+    root.update_idletasks()
+    texts = page_texts(window._pages["Meetings"])
+    assert "Transcribing" in texts
+    assert not any(t.endswith("%") for t in texts)
+    assert any(t.startswith("Re-transcribing… The transcript below is the previous one") for t in texts)
+    window._meetings_page._stop_progress()
+    window._win.destroy()
+
+
 def all_widgets(widget):
     for child in widget.winfo_children():
         yield child

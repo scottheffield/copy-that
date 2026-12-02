@@ -75,6 +75,8 @@ def progress_text(progress):
     if stage == "reading":
         return f"Reading the recording\u2026 {int(value * 100)}%"
     if stage == "transcribing":
+        if value is None:
+            return "Transcribing\u2026"
         return f"Transcribing\u2026 {int(value * 100)}%"
     if stage == "compressing":
         return f"Compressing the audio\u2026 {int(value * 100)}%"
