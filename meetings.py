@@ -1010,12 +1010,13 @@ def read_words(folder):
 #
 # speakers.json keeps who said each word and the names given to speakers:
 #   {"labels": {"others": ["Speaker 1", ...]}, "names": {"Speaker 1": "Alex", "Me": "Scott"},
-#    "edited": true once the user moved or merged lines}
+#    "edited": true once the user moved or merged lines,
+#    "asked": true once the user went through Name speakers or said Not now (#126)}
 # A track without labels uses its default (Me or Speaker on the mic, Others on the
 # other side). transcript.md is rebuilt from words.json and speakers.json after each change.
 
 def read_speakers(folder):
-    """{"labels": {track: [label per word]}, "names": {label: name}, "edited": bool}."""
+    """{"labels": {track: [label per word]}, "names": {label: name}, "edited": bool, "asked": bool}."""
     try:
         data = json.loads((Path(folder) / "speakers.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1024,12 +1025,14 @@ def read_speakers(folder):
         data = {}
     labels = data.get("labels") if isinstance(data.get("labels"), dict) else {}
     names = data.get("names") if isinstance(data.get("names"), dict) else {}
-    return {"labels": labels, "names": names, "edited": bool(data.get("edited"))}
+    return {"labels": labels, "names": names, "edited": bool(data.get("edited")),
+            "asked": bool(data.get("asked"))}
 
 
 def write_speakers(folder, data):
     _write_json(Path(folder) / "speakers.json",
-                {"labels": data["labels"], "names": data["names"], "edited": bool(data.get("edited"))})
+                {"labels": data["labels"], "names": data["names"], "edited": bool(data.get("edited")),
+                 "asked": bool(data.get("asked"))})
 
 
 def has_speaker_edits(folder):
@@ -1173,6 +1176,80 @@ def set_my_name(folder, name):
     data["names"]["Me"] = name
     write_speakers(folder, data)
     rebuild_transcript(folder)
+
+
+# -- Naming speakers in turn (#126) -----------------------------------------------
+
+SAMPLE_CHARACTERS = 160  # Of a speaker's line shown while naming them
+TITLE_FILLER = {"call", "meeting", "sync", "chat", "catch-up", "catchup", "check-in", "checkin", "intro",
+                "1:1", "1-1", "1on1", "with", "and", "x", "-", "re:", "vs", "me"}
+_NAME_WORD = re.compile(r"[A-Z][A-Za-z'’-]*[a-z][A-Za-z'’-]*")
+_DATE = re.compile(r"\d{1,4}(?:[-/.]\d{1,4}){0,2}")
+
+
+def name_from_title(title, my_name=None):
+    """The person a meeting title names, such as "Bill Moore 12-3" or "Call with Bill Moore",
+    or None. Your own name, dates and words like call or sync are dropped; what's left must be
+    two or three capitalized words, so "Weekly sync" or "SolutionStream coaching" name no one."""
+    mine = {part.casefold() for part in str(my_name or "").split()}
+    words = []
+    for word in re.split(r"[\s/|&+,]+|<>", str(title or "")):
+        word = word.strip(".:;()[]\"")
+        if not word or word.casefold() in TITLE_FILLER or word.casefold() in mine or _DATE.fullmatch(word):
+            continue
+        words.append(word)
+    if 2 <= len(words) <= 3 and all(_NAME_WORD.fullmatch(word) for word in words):
+        return " ".join(words)
+    return None
+
+
+def _sample(text):
+    if len(text) <= SAMPLE_CHARACTERS:
+        return text
+    return text[:SAMPLE_CHARACTERS].rsplit(" ", 1)[0] + "…"
+
+
+def speakers_to_name(folder):
+    """The speakers Name speakers walks through: everyone but Me, the one who says most first.
+    Each: label, name, named (bool), start and text of their longest line, and guess, a name
+    from the title when there is just one such speaker and they have no name yet."""
+    rows = speaker_rows(folder)
+    if not rows:
+        return []
+    said, longest = {}, {}
+    for row in rows:
+        if row["label"] == "Me":
+            continue
+        count = len(row["text"].split())
+        said[row["label"]] = said.get(row["label"], 0) + count
+        if count > len(longest.get(row["label"], {"text": ""})["text"].split()):
+            longest[row["label"]] = row
+    names = dict(speakers_in(rows))
+    found = [{"label": label, "name": names[label], "named": names[label] != label,
+              "start": longest[label]["start"], "text": _sample(longest[label]["text"]), "guess": None}
+             for label in sorted(said, key=lambda label: -said[label])]
+    if len(found) == 1 and not found[0]["named"]:
+        names = read_speakers(folder)["names"]
+        guess = name_from_title(read_meta(folder).get("title"), names.get("Me"))
+        if guess and speaker_named(folder, guess) is None:
+            found[0]["guess"] = guess
+    return found
+
+
+def should_ask_names(folder):
+    """True when a finished meeting has a speaker other than Me with no name, and the user
+    hasn't been through Name speakers or said Not now for it."""
+    if read_speakers(folder)["asked"]:
+        return False
+    return any(not speaker["named"] for speaker in speakers_to_name(folder))
+
+
+def mark_names_asked(folder):
+    """Name speakers was done or put off: the meeting page stops offering it."""
+    data = read_speakers(folder)
+    if not data["asked"]:
+        data["asked"] = True
+        write_speakers(folder, data)
 
 
 def _write_json(path, data):
