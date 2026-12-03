@@ -147,16 +147,16 @@ def test_app_remembers_my_name_and_puts_it_on_new_meetings(tmp_path, monkeypatch
 
 def test_a_title_names_the_person_it_is_with():
     me = "Scott Heffield"
-    assert meetings.name_from_title("Bill Moore 12-3", me) == "Bill Moore"
+    assert meetings.name_from_title("Alex Kim 12-3", me) == "Alex Kim"
     assert meetings.name_from_title("Paul Hepworth call", me) == "Paul Hepworth"
-    assert meetings.name_from_title("Call with Bill Moore", me) == "Bill Moore"
-    assert meetings.name_from_title("Scott / Bill Moore", me) == "Bill Moore"
+    assert meetings.name_from_title("Call with Alex Kim", me) == "Alex Kim"
+    assert meetings.name_from_title("Scott / Alex Kim", me) == "Alex Kim"
     assert meetings.name_from_title("Scott Heffield <> Mary-Jo O'Neil 1:1", me) == "Mary-Jo O'Neil"
 
 
 def test_a_title_that_is_not_a_name_names_no_one():
     for title in ("SolutionStream coaching 11-30", "Durable Panel Event test", "Weekly sync",
-                  "Untitled", "Bill", "", None):
+                  "Untitled", "Alex", "", None):
         assert meetings.name_from_title(title, "Scott Heffield") is None
 
 
@@ -171,22 +171,22 @@ def test_speakers_to_name_puts_who_says_most_first_with_their_longest_line(tmp_p
 
 def test_one_other_voice_gets_the_name_in_the_title(tmp_path):
     folder = make(tmp_path)
-    meetings.rename_meeting(folder, "Bill Moore 12-3")
+    meetings.rename_meeting(folder, "Alex Kim 12-3")
     found = meetings.speakers_to_name(folder)
-    assert [(s["label"], s["guess"]) for s in found] == [("Others", "Bill Moore")]
+    assert [(s["label"], s["guess"]) for s in found] == [("Others", "Alex Kim")]
 
 
 def test_the_title_guess_skips_a_name_already_taken(tmp_path):
     folder = make(tmp_path)
-    meetings.rename_meeting(folder, "Bill Moore 12-3")
-    meetings.set_my_name(folder, "Bill Moore")
+    meetings.rename_meeting(folder, "Alex Kim 12-3")
+    meetings.set_my_name(folder, "Alex Kim")
     assert meetings.speakers_to_name(folder)[0]["guess"] is None
 
 
 def test_the_meeting_asks_until_named_or_put_off(tmp_path):
     folder = make(tmp_path)
     assert meetings.should_ask_names(folder)
-    meetings.name_speaker(folder, "Others", "Bill Moore")
+    meetings.name_speaker(folder, "Others", "Alex Kim")
     assert not meetings.should_ask_names(folder)  # Everyone but Me has a name
 
 
@@ -194,7 +194,7 @@ def test_not_now_stops_the_asking_until_a_new_transcript(tmp_path):
     folder = make(tmp_path)
     meetings.mark_names_asked(folder)
     assert not meetings.should_ask_names(folder)
-    meetings.name_speaker(folder, "Others", "Bill")
+    meetings.name_speaker(folder, "Others", "Alex")
     assert meetings.read_speakers(folder)["asked"]  # Kept through later edits
     meetings.reset_speakers(folder)
     assert meetings.should_ask_names(folder)

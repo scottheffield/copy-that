@@ -1188,7 +1188,7 @@ _DATE = re.compile(r"\d{1,4}(?:[-/.]\d{1,4}){0,2}")
 
 
 def name_from_title(title, my_name=None):
-    """The person a meeting title names, such as "Bill Moore 12-3" or "Call with Bill Moore",
+    """The person a meeting title names, such as "Alex Kim 12-3" or "Call with Alex Kim",
     or None. Your own name, dates and words like call or sync are dropped; what's left must be
     two or three capitalized words, so "Weekly sync" or "SolutionStream coaching" name no one."""
     mine = {part.casefold() for part in str(my_name or "").split()}
