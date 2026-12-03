@@ -40,6 +40,7 @@ MENU_PATH_WIDTH = 340  # The Folder popover's path line, in unscaled px
 PROGRESS_MS = 700      # How often a transcript or speaker progress line updates
 PLAY_TICK_MS = 150     # How often the player bar and the playing line update
 EXPORT_POLL_MS = 300   # How often "Saving… N%" updates
+SAMPLE_MS = 6000       # How long Play lets a speaker talk while naming them (#126)
 
 
 ICONS = ("\uf8ae", "\uf5b0")  # Solid pause and play in the Windows icon fonts
@@ -235,6 +236,8 @@ class MeetingsPage:
         self._controls = None  # The player bar's widgets while it is on the page
         self._play_id = None
         self._export = None   # {"folder", "fraction", "done", "error"} while audio is being saved
+        self._naming = None   # {"folder", "labels", "at", "typed"} while Name speakers is open (#126)
+        self._sample_id = None  # Pauses a speaker's sample after a few seconds
 
     # -- Shared ---------------------------------------------------------------
 
@@ -841,6 +844,10 @@ class MeetingsPage:
         actions.layout()
         if playable:
             self._render_player(head, folder, item)
+        if self._naming is not None and self._naming["folder"] != folder:
+            self._naming = None  # Left the meeting part way through
+        if item["status"] == "done" and not busy and progress is None:
+            self._names_card(head, folder)
         ctk.CTkFrame(head, height=1, fg_color=theme.BORDER).pack(fill="x", padx=20, pady=(8, 12))
 
         message = {
@@ -1286,6 +1293,150 @@ class MeetingsPage:
         win.bind("<FocusOut>", lambda _e: win.after(150, self._close_if_unfocused))
         win.focus_force()
         entry.focus_set()
+
+    # -- Name speakers (#126) ---------------------------------------------------
+
+    def _names_card(self, parent, folder):
+        """After processing, offer to name the speakers; then ask about them one at a time."""
+        try:
+            if self._naming is None and not meetings.should_ask_names(folder):
+                return
+            speakers = meetings.speakers_to_name(folder)
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        card = ctk.CTkFrame(parent, fg_color=theme.SELECTED, corner_radius=10)
+        card.pack(fill="x", padx=20, pady=(4, 4))
+        if self._naming is None:
+            self._names_prompt(card, folder, speakers)
+            return
+        state = self._naming
+        present = {speaker["label"]: speaker for speaker in speakers}
+        while state["at"] < len(state["labels"]) and state["labels"][state["at"]] not in present:
+            state["at"] += 1  # Merged into another speaker meanwhile
+        if state["at"] >= len(state["labels"]):
+            card.destroy()
+            self._finish_naming(folder)
+            return
+        self._names_step(card, folder, present[state["labels"][state["at"]]])
+
+    def _names_prompt(self, card, folder, speakers):
+        unnamed = sum(not speaker["named"] for speaker in speakers)
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=10)
+        ctk.CTkLabel(row, text="Who’s speaking?", text_color=theme.TEXT, anchor="w",
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
+        ctk.CTkLabel(row, text=f"  {unnamed} {'voice' if unnamed == 1 else 'voices'} to name",
+                     text_color=theme.MUTED, font=ctk.CTkFont(size=13)).pack(side="left")
+        later = self._button(row, "Not now", lambda: self._finish_naming(folder))
+        later.pack_configure(side="right", padx=(8, 0), pady=0)
+        start = self._button(row, "Name speakers", lambda: self._start_naming(folder, speakers), primary=True)
+        start.pack_configure(side="right", padx=(8, 0), pady=0)
+
+    def _start_naming(self, folder, speakers):
+        self.save_pending()
+        self._naming = {"folder": folder, "labels": [speaker["label"] for speaker in speakers], "at": 0,
+                        "typed": None}
+        self.render(keep_scroll=True)
+
+    def _names_step(self, card, folder, speaker):
+        state = self._naming
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(10, 4))
+        ctk.CTkLabel(top, text="Who is this?", text_color=theme.TEXT, anchor="w",
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
+        ctk.CTkLabel(top, text=f"{state['at'] + 1} of {len(state['labels'])}", text_color=theme.MUTED,
+                     font=ctk.CTkFont(size=13)).pack(side="right")
+        sample = ctk.CTkFrame(card, fg_color="transparent")
+        sample.pack(fill="x", padx=14, pady=(0, 8))
+        if self._player is not None:
+            play = self._button(sample, "▶  Play", lambda: self._play_sample(speaker["start"]))
+            play.pack_configure(side="left", anchor="n", padx=(0, 10), pady=0)
+        quote = ctk.CTkLabel(sample, text=f"[{meetings.clock(speaker['start'])}]  \u201c{speaker['text']}\u201d",
+                             text_color=self._speaker_color(folder, speaker["label"]), anchor="w",
+                             justify="left", font=ctk.CTkFont(size=13))
+        quote.pack(side="left", fill="x", expand=True)
+
+        def wrap(event):
+            # The row's width less the Play button, in unscaled px as wraplength takes them.
+            scale = ctk.ScalingTracker.get_widget_scaling(quote)
+            room = event.width - (play.winfo_width() + 10 * scale if self._player is not None else 0)
+            quote.configure(wraplength=max(150, int(room / scale) - 8))
+        sample.bind("<Configure>", wrap, add="+")
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=(0, 4))
+        entry = ctk.CTkEntry(row, height=30, placeholder_text="Name", fg_color=theme.FIELD,
+                             border_color=theme.BORDER, text_color=theme.TEXT)
+        entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        typed = state["typed"]
+        if typed is None:
+            typed = speaker["name"] if speaker["named"] else (speaker["guess"] or "")
+        if typed:
+            entry.insert(0, typed)
+            entry.select_range(0, "end")
+        entry.bind("<KeyRelease>", lambda _e: state.__setitem__("typed", entry.get()), add="+")
+        save = lambda _e=None: self._save_name(folder, speaker, entry.get())
+        entry.bind("<Return>", save)
+        entry.bind("<Escape>", lambda _e: self._finish_naming(folder))
+        for text, command, primary in (("Save", save, True), ("Skip", lambda: self._next_speaker(folder), False),
+                                       ("Done", lambda: self._finish_naming(folder), False)):
+            button = self._button(row, text, command, primary=primary)
+            button.pack_configure(padx=(0, 8) if text != "Done" else 0, pady=0)
+        ctk.CTkLabel(card, text="Enter saves and moves on. A name you already gave someone joins the two.",
+                     text_color=theme.MUTED, anchor="w", font=ctk.CTkFont(size=12)).pack(fill="x", padx=14,
+                                                                                       pady=(0, 10))
+        entry.after(80, lambda: entry.focus_set() if entry.winfo_exists() else None)
+
+    def _speaker_color(self, folder, label):
+        """The speaker's color in the transcript below, so the sample reads as that speaker."""
+        try:
+            rows = meetings.speaker_rows(folder) or []
+        except (OSError, ValueError):
+            rows = []
+        return speaker_colors(meetings.speakers_in(rows)).get(label, theme.TEXT)
+
+    def _play_sample(self, start):
+        """A few seconds of a speaker's voice, from their longest line."""
+        self._play_from(start)
+        if self._sample_id is not None:
+            self._outer.after_cancel(self._sample_id)
+        self._sample_id = self._outer.after(SAMPLE_MS, self._end_sample)
+
+    def _end_sample(self):
+        self._sample_id = None
+        if self._player is not None and self._player.playing:
+            self._player.pause()
+            self._update_controls()
+
+    def _save_name(self, folder, speaker, name):
+        name = " ".join(name.split())
+        if not name or name == speaker["name"]:
+            self._next_speaker(folder)
+            return
+        try:
+            meetings.name_speaker(folder, speaker["label"], name)
+        except (OSError, ValueError, KeyError) as error:
+            self._status(f"Couldn't name the speaker ({type(error).__name__})", "#FF453A")
+            return
+        self._next_speaker(folder)
+
+    def _next_speaker(self, folder):
+        if self._naming is None:
+            return
+        self._naming["at"] += 1
+        self._naming["typed"] = None
+        if self._naming["at"] >= len(self._naming["labels"]):
+            self._finish_naming(folder)
+            return
+        self.render(keep_scroll=True)
+
+    def _finish_naming(self, folder):
+        """Name speakers is done or put off: stop offering it for this meeting."""
+        self._naming = None
+        try:
+            meetings.mark_names_asked(folder)
+        except (OSError, ValueError):
+            pass
+        self.render(keep_scroll=True)
 
     def _delete(self, folder, item):
         from ui.dialogs import confirm
