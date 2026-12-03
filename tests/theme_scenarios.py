@@ -1306,3 +1306,22 @@ def test_import_dialog_wants_a_name_and_a_readable_time(root, tmp_path):
     dialog._when.insert(0, "12/2/2026 8:15 AM")
     dialog._import()
     assert done == [("Standup", datetime(2026, 12, 2, 8, 15))]
+
+
+def test_a_redraw_queued_while_the_transcript_draws_leaves_one_transcript(root, tmp_path):
+    """A redraw queued for idle time (a folder rename, say) runs inside the transcript's own
+    update_idletasks: it must not leave a second transcript pane behind (#126 RC)."""
+    import tkinter as tk
+    folder = make_meeting(tmp_path, "2026-11-25 1030", "2026-11-25T10:30:00", "Call",
+                          lines=[("Me", "Hello there.")])
+    window = SettingsWindow(root, {**DEFAULT_CONFIG, "meetings_dir": str(tmp_path)}, [], meetings=FakeMeetings())
+    window.show("Meetings")
+    page = window._meetings_page
+    page.show_detail(folder)
+    root.update_idletasks()
+    root.after_idle(page.render)
+    page.render(keep_scroll=True)
+    root.update()
+    panes = [w for w in all_widgets(window._pages["Meetings"]) if isinstance(w, tk.Text)]
+    assert len(panes) == 1
+    window._win.destroy()
