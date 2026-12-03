@@ -219,6 +219,8 @@ class MeetingsPage:
                                             scrollbar_button_hover_color=theme.MUTED)
         self._page.pack(fill="both", expand=True)
         self._transcript = None  # The detail view's TranscriptView, in place of the scrolling page
+        self._rendering = False  # render() is running
+        self._redraw = False     # A render() asked for meanwhile, to run when it's done
         self._record = None
         self._tick_id = None
         self._meetings_dir = meetings_dir  # Callable: the folder can change in Settings
@@ -250,7 +252,23 @@ class MeetingsPage:
 
     def render(self, keep_scroll=False):
         """Rebuild whichever view is showing, e.g. after a meeting finishes.
-        keep_scroll: stay where the reader was (after naming a speaker), once lines are drawn."""
+        keep_scroll: stay where the reader was (after naming a speaker), once lines are drawn.
+        Drawing the transcript runs idle callbacks, so a redraw queued for idle time (a folder
+        rename, say) can arrive mid-draw: it waits for this one to finish, or the half-built
+        transcript is left behind as a second pane."""
+        if self._rendering:
+            self._redraw = True
+            return
+        self._rendering = True
+        try:
+            self._render(keep_scroll)
+        finally:
+            self._rendering = False
+        redraw, self._redraw = self._redraw, False
+        if redraw:
+            self.render(keep_scroll=True)  # The same view, so stay where the reader is
+
+    def _render(self, keep_scroll):
         scroll_to = None
         if keep_scroll and self._transcript is not None and self._transcript.exists():
             scroll_to = self._transcript.yview()[0]
