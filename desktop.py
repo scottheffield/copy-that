@@ -18,6 +18,9 @@ HOTKEY_NAME = "Ctrl+Cmd" if MAC else "Ctrl+Win"
 PASTE_LAST_NAME = "Shift+Option+Z" if MAC else "Shift+Alt+Z"
 OS_NAME = "macOS" if MAC else "Windows"
 
+# Loaded by name below, so PyInstaller can't see them: packaging/CopyThat.spec bundles these.
+WINDOWS_MODULES = ("windows_io", "hotkeys", "focus_probe", "startup")
+
 
 def _module(windows, mac):
     return importlib.import_module(mac if MAC else windows)

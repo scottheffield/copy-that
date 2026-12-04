@@ -1,6 +1,8 @@
 """The desktop boundary picks the platform's module when called, not when imported."""
+import re
 import sys
 import types
+from pathlib import Path
 
 import desktop
 
@@ -42,3 +44,12 @@ def test_hook_probe_and_startup_come_from_the_platform(monkeypatch):
     assert desktop.keyboard_hook("d", "a") == ("mac-hook", "d", "a")
     assert desktop.focus_probe("log") == ("mac-probe", "log")
     assert desktop.startup() is start
+
+
+def test_the_installer_bundles_every_windows_module():
+    """desktop loads them by name, which PyInstaller can't follow; the spec lists them."""
+    root = Path(__file__).resolve().parent.parent
+    loaded = set(re.findall(r'_module\("(\w+)"', (root / "desktop.py").read_text()))
+    assert loaded == set(desktop.WINDOWS_MODULES)
+    spec = (root / "packaging" / "CopyThat.spec").read_text()
+    assert "from desktop import WINDOWS_MODULES" in spec and "*WINDOWS_MODULES" in spec
