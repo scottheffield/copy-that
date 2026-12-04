@@ -1,6 +1,8 @@
 # Core - OpenVINO inference
-openvino==2026.4.1
-openvino-genai==2026.4.1.0
+openvino==2026.4.1 ; sys_platform != "darwin" or platform_machine != "x86_64"
+openvino==2025.4.1 ; sys_platform == "darwin" and platform_machine == "x86_64"  # Last release with Intel Mac wheels; untested
+openvino-genai==2026.4.1.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+openvino-genai==2025.4.1.0 ; sys_platform == "darwin" and platform_machine == "x86_64"  # Last release with Intel Mac wheels; untested
 
 # Pre-exported model download (setup only)
 huggingface_hub==2.2.0
@@ -15,18 +17,18 @@ sherpa-onnx==2.0.3
 sounddevice
 numpy
 webrtcvad-wheels==2.0.14.post1
-PyAudioWPatch==0.2.12.9  # Meeting mode: record what the laptop plays (WASAPI loopback)
+PyAudioWPatch==0.2.12.9 ; sys_platform == "win32"  # Meeting mode: record what the laptop plays (WASAPI loopback)
 soundfile==0.13.1  # Meeting mode: compress finished meeting audio to Opus (#61)
 
 # Input/output
 pyperclip
-comtypes>=1.4  # UI Automation: focused field and caret
-winrt-Windows.Media.Control==3.2.1  # Pause playing media while dictating
-winrt-Windows.Foundation==3.2.1
-winrt-Windows.Foundation.Collections==3.2.1
-winrt-Windows.Media.Transcoding==3.2.1  # Meetings: read imported recordings (#45)
-winrt-Windows.Media.MediaProperties==3.2.1
-winrt-Windows.Storage==3.2.1
+comtypes>=1.4 ; sys_platform == "win32"  # UI Automation: focused field and caret
+winrt-Windows.Media.Control==3.2.1 ; sys_platform == "win32"  # Pause playing media while dictating
+winrt-Windows.Foundation==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Media.Transcoding==3.2.1 ; sys_platform == "win32"  # Meetings: read imported recordings (#45)
+winrt-Windows.Media.MediaProperties==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Storage==3.2.1 ; sys_platform == "win32"
 
 # GUI
 pystray>=0.19
@@ -35,3 +37,8 @@ Pillow>=10.0
 
 # Testing
 pytest
+
+# macOS: hotkey tap, paste, frontmost app, permissions (PyObjC)
+pyobjc-framework-Quartz==12.2.2 ; sys_platform == "darwin"
+pyobjc-framework-Cocoa==12.2.2 ; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices==12.2.2 ; sys_platform == "darwin"

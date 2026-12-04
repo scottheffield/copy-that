@@ -1,5 +1,6 @@
 """System tray icon manager using pystray."""
 
+import sys
 import threading
 import pystray
 from ui.icons import STATE_ICONS
@@ -100,6 +101,10 @@ class TrayManager:
             title=self.tooltip(),
             menu=self._build_menu(),
         )
+        if sys.platform == "darwin":
+            # AppKit owns the main thread there, and Tk's mainloop already runs it.
+            self._icon.run_detached()
+            return
         self._thread = threading.Thread(target=self._icon.run, daemon=True)
         self._thread.start()
 

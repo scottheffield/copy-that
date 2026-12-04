@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   pytest:
@@ -18,3 +19,32 @@ jobs:
         run: pip install -r requirements.lock.txt
       - name: Run tests
         run: python -m pytest tests -q --basetemp=.test-temp
+
+  macos:
+    # Apple Silicon (macos-latest is arm64). The macOS port is dictation-only so far; see docs/macos.md.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install dependencies
+        run: pip install -r requirements.lock.txt
+      - name: macOS backends import and answer
+        run: |
+          python - <<'EOF'
+          import mac_io, mac_hotkeys, mac_focus, mac_startup, desktop
+          assert desktop.MAC and desktop.HOTKEY_NAME == "Ctrl+Cmd"
+          print("frontmost:", mac_io.foreground())
+          print("modifiers down:", mac_io.modifiers_down())
+          print("clipboard change count:", mac_io.clipboard_sequence())
+          print("accessibility trusted:", mac_io.accessibility_trusted())
+          print("keep full speed:", mac_io.keep_full_speed(True), mac_io.keep_full_speed(False))
+          import openvino as ov
+          print("OpenVINO devices:", ov.Core().available_devices)
+          EOF
+      - name: Port tests
+        run: python -m pytest tests/test_desktop.py tests/test_mac_hotkeys.py tests/test_mac_platform.py tests/test_gestures.py -q --basetemp=.test-temp
+      - name: Full suite (informational until the port is complete)
+        continue-on-error: true
+        run: python -m pytest tests -q --basetemp=.test-temp-full
