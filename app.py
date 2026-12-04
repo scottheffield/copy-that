@@ -578,6 +578,11 @@ class GUIApp:
         if self._meeting and not self._meeting.finished.is_set():
             self._meeting_notice("Still finishing the last meeting")
             return
+        from desktop import MAC
+        if MAC:
+            # Recording what the Mac plays needs ScreenCaptureKit (macOS 13+); see docs/macos.md.
+            self._meeting_notice("Meeting recording isn't available on macOS yet")
+            return
         from meetings import MeetingSession, same_folder, write_meta
         if self._moving_meetings:
             self._meeting_notice("Still moving meetings to the new folder")

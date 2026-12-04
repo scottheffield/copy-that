@@ -17,6 +17,8 @@ On first launch, a welcome window offers the recommended pair: Parakeet for spee
 
 Developed and tested on Windows 11 with an Intel GPU and NPU. On a PC without an Intel GPU, CopyThat runs on the CPU. One contributor's tests on a fast desktop CPU found speech recognition quick, and Polish slower on long takes ([#13](https://github.com/scottheffield/copy-that/issues/13)). NVIDIA and AMD GPUs aren't used ([#26](https://github.com/scottheffield/copy-that/issues/26)). Other setups are untested.
 
+A macOS port is under way, dictation first. It isn't released yet; see [docs/macos.md](docs/macos.md).
+
 ## Install
 
 1. Download `CopyThat-Setup.exe` from the [latest release](https://github.com/scottheffield/copy-that/releases/latest).

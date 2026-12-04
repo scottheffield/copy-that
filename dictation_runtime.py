@@ -427,13 +427,21 @@ class DictationRuntime:
                 elif action == "hook_reinstalled":
                     # Ctrl+Win was pressed while the hook was gone: in a take, that meant stop.
                     recording = self.is_recording
-                    self.log("Hotkey: Windows removed the keyboard hook; reinstalled"
+                    self.log(f"Hotkey: {OS_NAME} removed the keyboard hook; reinstalled"
                              + (" and stopped the take" if recording else ""))
                     if recording:
                         self._cue_transition(False)
                         self.finish_recording()
                     else:
                         self._set_state(self.state, {"message": f"Hotkey restarted; press {HOTKEY_NAME} again"})
+                elif action == "permission_needed":
+                    # macOS: the hotkey waits for Input Monitoring and Accessibility.
+                    self.log("Hotkey: waiting for Input Monitoring permission")
+                    self._set_state(self.state, {"message": "Allow CopyThat in System Settings > Privacy & "
+                                                 "Security > Input Monitoring and Accessibility"})
+                elif action == "permission_granted":
+                    self.log("Hotkey: permission granted; listening")
+                    self._set_state(self.state, {"message": f"Hotkey ready; hold {HOTKEY_NAME} to dictate"})
                 elif action == "hook_error":
                     self._set_state(self.state, {"message": "Keyboard input could not be handled; restart dictation"})
                 elif action == "quit":

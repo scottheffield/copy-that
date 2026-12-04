@@ -1,10 +1,10 @@
-# Tested Windows environment: Python 3.10.16, 2026-10-10
+# Tested Windows environment (macOS lines: CI only so far): Python 3.10.16, 2026-10-10
 anyio==4.15.1
 cffi==2.1.1
 click==8.5.0
 colorama==0.4.6
 coloredlogs==15.0.1
-comtypes==1.4.17
+comtypes==1.4.17 ; sys_platform == "win32"
 customtkinter==6.0.0
 darkdetect==0.8.0
 exceptiongroup==1.3.1
@@ -21,20 +21,24 @@ idna==3.20
 iniconfig==2.3.1
 mpmath==1.3.0
 numpy==2.2.6
-onnxruntime==1.23.2
-openvino==2026.4.1
-openvino-genai==2026.4.1.0
+onnxruntime==1.23.2 ; sys_platform != "darwin" or platform_machine != "x86_64"
+onnxruntime==1.19.2 ; sys_platform == "darwin" and platform_machine == "x86_64"  # 1.20+ needs macOS 13 on Intel; untested
+openvino==2026.4.1 ; sys_platform != "darwin" or platform_machine != "x86_64"
+openvino==2025.4.1 ; sys_platform == "darwin" and platform_machine == "x86_64"  # Last release with Intel Mac wheels; untested
+openvino-genai==2026.4.1.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+openvino-genai==2025.4.1.0 ; sys_platform == "darwin" and platform_machine == "x86_64"  # Last release with Intel Mac wheels; untested
 openvino-telemetry==2025.2.0
-openvino-tokenizers==2026.4.1.0
+openvino-tokenizers==2026.4.1.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+openvino-tokenizers==2025.4.1.0 ; sys_platform == "darwin" and platform_machine == "x86_64"  # Last release with Intel Mac wheels; untested
 packaging==26.3
 pillow==12.3.0
 pluggy==1.6.0
 protobuf==7.36.2
-PyAudioWPatch==0.2.12.9
+PyAudioWPatch==0.2.12.9 ; sys_platform == "win32"
 pycparser==3.11
 Pygments==2.21.0
 pyperclip==1.11.0
-pyreadline3==3.5.6
+pyreadline3==3.5.6 ; sys_platform == "win32"
 pystray==0.19.5
 pytest==9.1.1
 PyYAML==6.0.3
@@ -49,10 +53,16 @@ tqdm==4.70.1
 truststore==0.10.4
 typing_extensions==4.16.0
 webrtcvad-wheels==2.0.14.post1
-winrt-runtime==3.2.1
-winrt-Windows.Foundation==3.2.1
-winrt-Windows.Foundation.Collections==3.2.1
-winrt-Windows.Media.Control==3.2.1
-winrt-Windows.Media.MediaProperties==3.2.1
-winrt-Windows.Media.Transcoding==3.2.1
-winrt-Windows.Storage==3.2.1
+winrt-runtime==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Foundation==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Media.Control==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Media.MediaProperties==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Media.Transcoding==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Storage==3.2.1 ; sys_platform == "win32"
+
+# macOS: hotkey tap, paste, frontmost app, permissions (PyObjC)
+pyobjc-framework-Quartz==12.2.2 ; sys_platform == "darwin"
+pyobjc-framework-Cocoa==12.2.2 ; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices==12.2.2 ; sys_platform == "darwin"
+pyobjc-core==12.2.2 ; sys_platform == "darwin"

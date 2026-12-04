@@ -6,6 +6,7 @@ import tkinter as tk
 from pathlib import Path
 
 
+from desktop import OS_NAME
 from ui import theme
 from ui.controls import Dropdown, ScrollPage
 from ui.model_cards import ModelCard
@@ -581,7 +582,7 @@ class SettingsWindow:
             startup_frame.pack(padx=20, pady=(0, 4), fill="x")
             self._startup_var = ctk.BooleanVar(value=bool(is_on()))
             checkboxes(startup_frame, (
-                ("Start CopyThat when Windows starts", self._startup_var,
+                (f"Start CopyThat when {OS_NAME} starts", self._startup_var,
                  "It waits in the tray, ready to dictate." if set_on else "Only in the installed app."),
             ))
             if not set_on:
