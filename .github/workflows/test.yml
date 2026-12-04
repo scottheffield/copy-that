@@ -21,8 +21,8 @@ jobs:
         run: python -m pytest tests -q --basetemp=.test-temp
 
   macos:
-    # Apple Silicon. The macOS port is dictation-only so far; see docs/macos.md.
-    runs-on: macos-14
+    # Apple Silicon (macos-latest is arm64). The macOS port is dictation-only so far; see docs/macos.md.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

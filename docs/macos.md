@@ -1,6 +1,6 @@
 # CopyThat on macOS
 
-**Status: early port, dictation only, not released.** Built on Windows and Linux and checked in CI on Apple Silicon (`macos-14`). It has not been tried by hand on a Mac yet. If you have one, this page is for you.
+**Status: early port, dictation only, not released.** Built on Windows and Linux and checked in CI on Apple Silicon (`macos-latest`). It has not been tried by hand on a Mac yet. If you have one, this page is for you.
 
 ## What works so far
 
