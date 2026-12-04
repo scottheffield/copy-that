@@ -8,8 +8,9 @@ sys.path.insert(0, str(root))
 from app_paths import APP_NAME
 from version import COMMIT_FILE
 import speaker_models
+from desktop import WINDOWS_MODULES
 
-datas, binaries, hiddenimports = [], [], ["pystray._win32", "_sounddevice_data"]
+datas, binaries, hiddenimports = [], [], ["pystray._win32", "_sounddevice_data", *WINDOWS_MODULES]
 commit_file = root / ".runtime/package-build" / COMMIT_FILE
 if commit_file.exists():
     datas.append((str(commit_file), "."))

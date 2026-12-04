@@ -5,10 +5,10 @@ import threading
 from app_paths import data_directory
 from cleanup import Cleanup
 from context import RecentTerms
-from hotkeys import KeyboardHook
 from takes import TakeQueue, with_separator
 from take_log import write_take
-from windows_io import foreground, same_destination, modifiers_down, set_process_priority
+from desktop import HOTKEY_NAME, OS_NAME, PASTE_LAST_NAME, foreground, keyboard_hook, \
+    modifiers_down, same_destination, set_process_priority
 
 WASAPI = "Windows WASAPI"
 
@@ -202,8 +202,8 @@ class DictationRuntime:
 
     def _probe(self):
         if self._focus_probe is None:
-            from focus_probe import FocusProbe
-            self._focus_probe = FocusProbe(self.log)
+            from desktop import focus_probe
+            self._focus_probe = focus_probe(self.log)
         return self._focus_probe
 
     def _begin_live(self, take):
@@ -227,7 +227,7 @@ class DictationRuntime:
             self._priority_raised = set_process_priority(level)
         except Exception:
             self._priority_raised = False
-        self.log(f"Priority: {level}" if self._priority_raised else f"Priority: {level} refused by Windows")
+        self.log(f"Priority: {level}" if self._priority_raised else f"Priority: {level} refused by {OS_NAME}")
 
     def _restore_priority(self):
         if not self._priority_raised:
@@ -296,7 +296,7 @@ class DictationRuntime:
             self._model_ready.set()
             notice = "Cleanup unavailable; using rules" if self._cleanup.load_error else ""
             self._set_state(self.State.READY, {"message": notice})
-            self.log("Models ready; hold Ctrl+Win to dictate")
+            self.log(f"Models ready; hold {HOTKEY_NAME} to dictate")
         except Exception as error:
             if superseded():
                 return
@@ -375,7 +375,7 @@ class DictationRuntime:
             from dictation_engine import chime_paste
             threading.Thread(target=chime_paste, daemon=True).start()
         if not pasted:
-            self._set_state(self.state, {"message": "Click into a text field, then press Shift+Alt+Z"})
+            self._set_state(self.state, {"message": f"Click into a text field, then press {PASTE_LAST_NAME}"})
         return pasted
 
     def dispatch(self, action, destination=None, epoch=0):
@@ -433,7 +433,7 @@ class DictationRuntime:
                         self._cue_transition(False)
                         self.finish_recording()
                     else:
-                        self._set_state(self.state, {"message": "Hotkey restarted; press Ctrl+Win again"})
+                        self._set_state(self.state, {"message": f"Hotkey restarted; press {HOTKEY_NAME} again"})
                 elif action == "hook_error":
                     self._set_state(self.state, {"message": "Keyboard input could not be handled; restart dictation"})
                 elif action == "quit":
@@ -445,7 +445,7 @@ class DictationRuntime:
     def start_background(self):
         if self._command_thread:
             return
-        self._hook = KeyboardHook(self.dispatch, lambda: self._takes.cancellable)
+        self._hook = keyboard_hook(self.dispatch, lambda: self._takes.cancellable)
         self._hook.start()
         self._command_thread = threading.Thread(target=self._command_loop, name="recording-commands", daemon=True)
         self._command_thread.start()

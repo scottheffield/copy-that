@@ -103,7 +103,7 @@ def _diarize_child(path, conn):
     It has no window, so Windows also throttles it unless told not to; it ran faster
     whenever CopyThat's window was in front."""
     try:
-        from windows_io import keep_full_speed
+        from desktop import keep_full_speed
         keep_full_speed()
     except Exception:
         pass
