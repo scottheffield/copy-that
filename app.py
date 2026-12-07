@@ -35,6 +35,12 @@ def interrupted_notice(count):
     return f"{count} meetings didn't finish processing. Open them in Meetings and click Re-transcribe."
 
 
+def _log_callback_error(kind, error, trace):
+    """An error in a Tk click, key or timer handler, written to the log."""
+    import traceback
+    log("UI error: " + "".join(traceback.format_exception(kind, error, trace)).rstrip())
+
+
 class GUIApp:
     """Main GUI application wiring all components."""
 
@@ -67,6 +73,9 @@ class GUIApp:
         self._root = ctk.CTk()
         self._root.withdraw()  # No visible root window
         self._root.protocol("WM_DELETE_WINDOW", self._quit)
+        # The installed app has no console: an error in a click or timer went nowhere,
+        # and a window that wouldn't close left no trace in the log.
+        self._root.report_callback_exception = _log_callback_error
 
         # Set app icon on root — inherited by all toplevel windows
         from ui.icons import render_app_icon
