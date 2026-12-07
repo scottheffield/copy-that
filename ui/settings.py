@@ -149,6 +149,8 @@ class SettingsWindow:
         last = config.get("main_window_page")
         self._settings_tab = last if last in SETTINGS_TABS else next(iter(SETTINGS_TABS))
         self._win: ctk.CTkToplevel | None = None
+        self._building = False  # True while show() builds the window
+        self._after_build = []  # Requests that arrived mid-build, run once it is done
         self._model_radio_var = ctk.StringVar(value=config.get("model_size", "base"))
         self._model_rows_frame: ctk.CTkFrame | None = None
         self._status_label: ctk.CTkLabel | None = None
@@ -174,6 +176,12 @@ class SettingsWindow:
 
     def show(self, page=None):
         """Open the window at page, or at Home; an open window comes forward at page, or as it was."""
+        if self._building:
+            # Creating a CTkToplevel runs the event loop (customtkinter calls update()), so a
+            # timer such as the tray's Open can ask for the window while it is being built.
+            # Building a second one left two windows, one of which would not close.
+            self._after_build.append(lambda: self.show(page))
+            return
         if self._win is not None and self._win.winfo_exists():
             if page:
                 self._select_page(page)
@@ -181,11 +189,22 @@ class SettingsWindow:
             self._to_front()
             self._win.focus_force()
             return
+        self._building = True
+        try:
+            self._build(page)
+        finally:
+            self._building = False
+        waiting, self._after_build = self._after_build, []
+        for action in waiting:
+            action()
+
+    def _build(self, page):
         requested = page  # The page loop below reuses the name
 
-        self._win = ctk.CTkToplevel(self._root)
+        self._win = win = ctk.CTkToplevel(self._root)
         self._win.title("CopyThat")
-        self._win.protocol("WM_DELETE_WINDOW", self._close)
+        # Its own window: closing must never reach a different one
+        self._win.protocol("WM_DELETE_WINDOW", lambda: self._close(win))
         from ui import screen
         screen.place(self._win, 760, 760, 720, 620)  # Shrinks to fit a short or scaled screen
         self._win.update_idletasks()
@@ -755,13 +774,21 @@ class SettingsWindow:
                 self._on_page_change(name)
         self._paint_tabs()
 
-    def _close(self):
-        if self._home:
-            self._home.close()
-        if self._meetings_page:
-            self._meetings_page.save_pending()
-            self._meetings_page.close()
-        self._win.destroy()
+    def _close(self, win=None):
+        """Close the window (win, from its own close button, else the current one)."""
+        win = win or self._win
+        if win is None:
+            return
+        try:
+            if win is self._win:
+                if self._home:
+                    self._home.close()
+                if self._meetings_page:
+                    self._meetings_page.save_pending()
+                    self._meetings_page.close()
+        finally:
+            if win.winfo_exists():
+                win.destroy()
 
     def refresh_meetings(self):
         """Redraw the Meetings page if it is showing, e.g. when a transcript finishes."""
@@ -793,6 +820,9 @@ class SettingsWindow:
 
     def show_meeting(self, folder):
         """Open the Meetings page at one meeting's detail."""
+        if self._building:
+            self._after_build.append(lambda: self.show_meeting(folder))
+            return
         self.show("Meetings")
         if self._meetings_page:
             self._meetings_page.show_detail(folder)
