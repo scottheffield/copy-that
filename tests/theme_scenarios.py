@@ -391,12 +391,19 @@ def test_welcome_downloads_on_one_click(root):
     welcome = WelcomeWindow(root, models, lambda: started.append(True))
     welcome.show()
     root.update_idletasks()
-    assert [card.state for card in welcome._cards.values()] == ["queued", "queued"]
+    assert [card.state for card in welcome._cards.values()] == ["queued", "queued", "queued"]
     welcome._primary_click()
     assert started == [True]
     models.states = {("speech", "parakeet"): ("installed", 1.0), ("cleanup", "4b"): ("downloading", 0.3)}
     welcome._poll()
     assert welcome._primary.cget("text") == "Close"
+    # Polish is done; the meeting model still has to download, so it isn't "All set" yet.
+    models.states = {("speech", "parakeet"): ("installed", 1.0), ("cleanup", "4b"): ("installed", 1.0)}
+    welcome._poll()
+    assert welcome._primary.cget("text") == "Close"
+    models.states[("speech", "turbo")] = ("installed", 1.0)
+    welcome._poll()
+    assert welcome._primary.cget("text") == "Start dictating"
     welcome._win.destroy()
 
 

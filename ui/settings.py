@@ -489,8 +489,8 @@ class SettingsWindow:
                            on_cancel=lambda: self._models.cancel_download("speech", MODEL_KEY))
         self._cards[("meeting", MODEL_KEY)] = ModelCard(
             meeting_frame, f"Meeting transcripts: {meeting_model['name']}",
-            "More accurate than Parakeet on calls and on recordings of a room. About 3 minutes "
-            "per hour of meeting.", meeting_model["size_gb"], **actions).pack(fill="x", pady=3)
+            "More accurate than Parakeet on calls and on recordings of a room. Takes about 5 "
+            "minutes per hour of meeting, after it ends.", meeting_model["size_gb"], **actions).pack(fill="x", pady=3)
         self._on_cleanup_change()
         self._poll_models()
 
