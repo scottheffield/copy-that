@@ -1,4 +1,5 @@
 """Theme changes must not interrupt a take or lose unsaved settings."""
+import time
 from unittest.mock import patch, MagicMock
 
 import customtkinter as ctk
@@ -1105,6 +1106,15 @@ def _assert_bottom_border_clear(card):
         assert child.winfo_y() + child.winfo_height() <= inside, child
 
 
+def settle(window, done, seconds=3.0):
+    """Update window until done() is true or seconds pass."""
+    deadline = time.monotonic() + seconds
+    window.update()
+    while not done() and time.monotonic() < deadline:
+        time.sleep(0.02)
+        window.update()
+
+
 def test_flow_row_wraps_what_does_not_fit(root):
     from ui.controls import FlowRow
     window = ctk.CTkToplevel(root)
@@ -1117,13 +1127,15 @@ def test_flow_row_wraps_what_does_not_fit(root):
         total = sum(b.winfo_reqwidth() for b in buttons)
         scale = window._get_window_scaling()
         window.geometry(f"{round(total / 2 / scale)}x200")  # Room for about half of them
-        window.update()
+        # A slow runner can need several passes for the resize, the row's <Configure> and
+        # FlowRow's reflow (#121); wait until the buttons wrap, for up to 3 seconds.
+        settle(window, lambda: len({b.winfo_y() for b in buttons}) > 1)
         lines = sorted({b.winfo_y() for b in buttons})
         assert len(lines) > 1 and lines[0] == 0
         assert all(b.winfo_x() + b.winfo_width() <= row.winfo_width() for b in buttons)
         assert row.winfo_height() >= max(b.winfo_y() + b.winfo_height() for b in buttons)
         window.geometry(f"{round(total * 1.5 / scale)}x200")
-        window.update()
+        settle(window, lambda: {b.winfo_y() for b in buttons} == {0})
         assert {b.winfo_y() for b in buttons} == {0}
     finally:
         window.destroy()
