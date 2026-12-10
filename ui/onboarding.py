@@ -1,12 +1,13 @@
-"""First-run welcome: one click downloads the recommended speech and cleanup models."""
+"""First-run welcome: one click downloads the recommended speech, cleanup and meeting models."""
 
 import customtkinter as ctk
 
 from ui import theme
 from ui.model_cards import ModelCard, size_text
 
-# Recommended pair, downloaded in this order: dictation works once speech lands.
-FIRST_RUN = (("speech", "parakeet"), ("cleanup", "4b"))
+# Recommended models, downloaded in this order: dictation works once speech lands.
+# Whisper Turbo writes meeting transcripts; until it lands, meetings use Parakeet.
+FIRST_RUN = (("speech", "parakeet"), ("cleanup", "4b"), ("speech", "turbo"))
 
 
 class WelcomeWindow:
@@ -34,11 +35,12 @@ class WelcomeWindow:
             return
         from dictation_engine import CLEANUP_REGISTRY, MODEL_REGISTRY
         speech, cleanup = MODEL_REGISTRY["parakeet"], CLEANUP_REGISTRY["4b"]
-        total = speech["size_gb"] + cleanup["size_gb"]
+        meetings = MODEL_REGISTRY["turbo"]
+        total = speech["size_gb"] + cleanup["size_gb"] + meetings["size_gb"]
 
         self._win = ctk.CTkToplevel(self._root)
         self._win.title("CopyThat · Welcome")
-        self._win.geometry("560x480")
+        self._win.geometry("560x580")
         self._win.resizable(False, False)
         self._win.configure(fg_color=theme.BG)
         self._win.update_idletasks()
@@ -53,7 +55,7 @@ class WelcomeWindow:
                      font=ctk.CTkFont(size=25, weight="bold")).pack(anchor="w", padx=28, pady=(26, 4))
         ctk.CTkLabel(self._win, text="Hold Ctrl + Win in any app to dictate. Your speech stays on this PC.",
                      text_color=theme.MUTED).pack(anchor="w", padx=28)
-        ctk.CTkLabel(self._win, text=f"CopyThat needs two models ({size_text(total)}). They download once "
+        ctk.CTkLabel(self._win, text=f"CopyThat needs three models ({size_text(total)}). They download once "
                      "from Hugging Face. After that, CopyThat works offline.",
                      text_color=theme.TEXT, wraplength=500, justify="left", anchor="w",
                      ).pack(anchor="w", fill="x", padx=28, pady=(18, 10))
@@ -65,6 +67,10 @@ class WelcomeWindow:
             cards, "Polish: Standard",
             "Fixes punctuation, stutters and spoken corrections. Uses Qwen3 4B. You can turn it off in Settings.",
             cleanup["size_gb"]).pack(fill="x", pady=4)
+        self._cards[FIRST_RUN[2]] = ModelCard(
+            cards, "Meeting transcripts: Whisper Turbo",
+            "Writes the final transcript of each meeting and imported recording. Downloads last.",
+            meetings["size_gb"]).pack(fill="x", pady=4)
 
         self._message = ctk.CTkLabel(self._win, text="", text_color=theme.MUTED, anchor="w",
                                      justify="left", wraplength=500)
@@ -123,13 +129,15 @@ class WelcomeWindow:
             card.set_state(state, fraction)
         speech_done = states[FIRST_RUN[0]] in ("installed", "removable")
         downloading = any(state == "downloading" for state in states.values())
-        if speech_done and not downloading and states[FIRST_RUN[1]] != "available":
+        rest_done = all(states[item] != "available" for item in FIRST_RUN[1:])
+        if speech_done and not downloading and rest_done:
             self._message.configure(text="All set. Hold Ctrl + Win to dictate.", text_color=theme.SUCCESS)
             self._primary.configure(text="Start dictating", state="normal")
             self._secondary.pack_forget()
         elif speech_done:
-            self._message.configure(text="Ready to dictate. Polish turns on when its download finishes; "
-                                    "you can close this window.", text_color=theme.SUCCESS)
+            self._message.configure(text="Ready to dictate. Polish and meeting transcripts turn on when "
+                                    "their downloads finish; you can close this window.",
+                                    text_color=theme.SUCCESS)
             self._primary.configure(text="Close", state="normal")
             self._secondary.configure(text="Cancel" if downloading else "Later")
         elif downloading:

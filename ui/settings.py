@@ -469,6 +469,28 @@ class SettingsWindow:
         ctk.CTkLabel(scroll, text="Reads the window's text while you talk, on this PC. "
                      "Turn off on slower computers.", text_color=_DESC_TEXT, anchor="w", justify="left",
                      wraplength=480).pack(padx=20, pady=(0, 12), anchor="w", fill="x")
+
+        # --- Meetings: one model, shown so it's clear what writes the transcript ---
+        from meeting_whisper import MODEL_KEY
+        from dictation_engine import MODEL_REGISTRY
+        meeting_model = MODEL_REGISTRY[MODEL_KEY]
+        ctk.CTkLabel(scroll, text="Meetings", fg_color="transparent",
+                     font=ctk.CTkFont(size=13, weight="bold"), text_color=_SECTION_TEXT).pack(**pad, anchor="w")
+        ctk.CTkLabel(scroll, text="Writes the final transcript of each meeting and imported recording. "
+                     "Live text during a call uses your speech recognition model. Until this model is "
+                     "downloaded, meetings use that model too.",
+                     text_color=_DESC_TEXT, anchor="w", justify="left",
+                     wraplength=480).pack(padx=20, anchor="w", fill="x")
+        meeting_frame = ctk.CTkFrame(scroll, fg_color="transparent")
+        meeting_frame.pack(padx=20, pady=(4, 12), fill="x")
+        actions = {}
+        if self._models is not None:
+            actions = dict(on_download=lambda: self._models.download_model("speech", MODEL_KEY),
+                           on_cancel=lambda: self._models.cancel_download("speech", MODEL_KEY))
+        self._cards[("meeting", MODEL_KEY)] = ModelCard(
+            meeting_frame, f"Meeting transcripts: {meeting_model['name']}",
+            "More accurate than Parakeet on calls and on recordings of a room. Takes about 5 "
+            "minutes per hour of meeting, after it ends.", meeting_model["size_gb"], **actions).pack(fill="x", pady=3)
         self._on_cleanup_change()
         self._poll_models()
 
@@ -856,6 +878,8 @@ class SettingsWindow:
         """Show each card's download progress or installed state."""
         from dictation_engine import is_cleanup_downloaded, is_model_downloaded
         for (kind, key), card in self._cards.items():
+            if kind == "meeting":  # The meeting card shows the speech model meetings use
+                kind = "speech"
             if self._models is not None:
                 card.set_state(*self._models.model_state(kind, key))
             else:

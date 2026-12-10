@@ -11,9 +11,9 @@ CopyThat turns speech into text on your own Windows PC, for the two places you t
 
 <sub>Screenshots use made-up people, meetings and numbers.</sub>
 
-Speech recognition uses OpenVINO. Parakeet runs entirely on the Intel GPU, which measured faster than placing its encoder on the NPU; Whisper models still prefer the NPU. Optional Qwen3 cleanup also runs on the GPU in the same process. Runtime uses local model files; a model downloads only when you click Download.
+Speech recognition uses OpenVINO. Parakeet runs entirely on the Intel GPU, which measured faster than placing its encoder on the NPU; the smaller Whisper models still prefer the NPU. Whisper Turbo writes meeting transcripts on the GPU. Optional Qwen3 cleanup also runs on the GPU in the same process. Runtime uses local model files; a model downloads only when you click Download.
 
-On first launch, a welcome window offers the recommended pair: Parakeet for speech (2.5 GB) and Qwen3 4B for Polish (2.3 GB). One click downloads both from Hugging Face, Parakeet first. Dictation starts as soon as Parakeet finishes, and Polish turns on when Qwen finishes. Every model downloads a pinned revision, the build that was tested.
+On first launch, a welcome window offers the recommended models: Parakeet for speech (2.5 GB), Qwen3 4B for Polish (2.3 GB), and Whisper Turbo for meeting transcripts (0.8 GB). One click downloads all three from Hugging Face, in that order. Dictation starts as soon as Parakeet finishes, Polish turns on when Qwen finishes, and meetings use Whisper once it finishes. Every model downloads a pinned revision, the build that was tested.
 
 Developed and tested on Windows 11 with an Intel GPU and NPU. On a PC without an Intel GPU, CopyThat runs on the CPU. One contributor's tests on a fast desktop CPU found speech recognition quick, and Polish slower on long takes ([#13](https://github.com/scottheffield/copy-that/issues/13)). NVIDIA and AMD GPUs aren't used ([#26](https://github.com/scottheffield/copy-that/issues/26)). Other setups are untested.
 
@@ -21,7 +21,7 @@ Developed and tested on Windows 11 with an Intel GPU and NPU. On a PC without an
 
 1. Download `CopyThat-Setup.exe` from the [latest release](https://github.com/scottheffield/copy-that/releases/latest).
 2. Run it. It installs for your user account, so it doesn't need administrator rights. The installer isn't code signed, so Windows may warn you first. Choose **More info**, then **Run anyway**.
-3. Open CopyThat from the Start menu. The welcome window downloads the speech and Polish models, about 4.8 GB in total.
+3. Open CopyThat from the Start menu. The welcome window downloads the speech, Polish and meeting models, about 5.7 GB in total.
 4. Click into any text field, hold Ctrl+Win, speak, and let go.
 
 You don't need Python or PowerShell. Setup offers an unchecked **Start with Windows** option, and you can change it later in Settings > General.
@@ -57,7 +57,7 @@ Up to three unfinished takes can overlap. Processing and pasting remain ordered.
 
 Click **Record meeting** on Home, the Meetings page, or the tray panel, or choose it in the tray menu, to record a call, and **Stop** when it ends. CopyThat records two tracks: your microphone, labeled "Me", and whatever the laptop plays, labeled "Others". It works with any meeting app. Nothing joins the call, and nothing is uploaded. The output track records the Windows default speaker, so set your meeting app's speaker to Default.
 
-Most of the meeting is transcribed during the call, so the transcript is written a few seconds after Stop. Dictation keeps working during a meeting and always goes first. Your dictated words stay out of the meeting transcript; turn that off with **Leave dictation out of meeting transcripts** in Settings. The mic button on the meeting chip, **Mute mic** in the tray panel, or **Mute my mic in the meeting** in the tray menu mutes your side while the other side keeps recording. A mute longer than 5 seconds is marked in the transcript.
+During the call, your speech model shows the words as they're said. After **Stop**, Whisper Turbo writes the final transcript, which takes about 5 minutes per hour of meeting. It's more accurate than Parakeet on calls and much more accurate on recordings of a room. Until Whisper Turbo is downloaded (Settings > Models > Meetings), the speech model writes the transcript, a few seconds after Stop. Dictation keeps working during a meeting and always goes first. Your dictated words stay out of the meeting transcript; turn that off with **Leave dictation out of meeting transcripts** in Settings. The mic button on the meeting chip, **Mute mic** in the tray panel, or **Mute my mic in the meeting** in the tray menu mutes your side while the other side keeps recording. A mute longer than 5 seconds is marked in the transcript.
 
 <img src="docs/screenshots/meeting-dark.png" alt="A meeting's page: named speakers in their own colors, the line being played highlighted, and the player" width="600">
 
@@ -88,7 +88,7 @@ Right-click the tray icon and choose **Settings**, or click **Settings** at the 
 The sidebar holds **Home**, **Meetings**, **Dictation**, and **Dictionary**, with **Settings** at the bottom. Settings has four tabs: **General**, **Models**, **Meetings**, and **Advanced**. In General, **Appearance** offers **System** (the default), **Light**, and **Dark**. **Highlight color** picks the accent: blue (the default), violet, teal, or amber. Click **Apply changes** to save your choice. System follows the Windows app appearance while CopyThat is running; manual choices override it. Appearance changes do not reload the speech models. The recording pill keeps the same layout and controls in both themes. Routine status messages stay in the app instead of raising a Windows toast.
 
 - **Microphone** chooses a particular input device or follows the Windows default. A selected microphone is remembered by its name and audio API. If it disappears, select another microphone.
-- **Speech recognition** and **Polish** (in Settings > Models) use the same model cards. Each shows Installed, a Download button with its size, or download progress with Cancel. Only installed models can be selected; click Apply to load one. The speech model and Polish model are independent. After you switch away from a model, CopyThat offers to delete it; installed models that aren't in use also have a Remove action.
+- **Speech recognition** and **Polish** (in Settings > Models) use the same model cards. Each shows Installed, a Download button with its size, or download progress with Cancel. Only installed models can be selected; click Apply to load one. The speech model and Polish model are independent. **Meetings** shows the model that writes meeting transcripts, Whisper Turbo, with a Download button if it isn't installed; there's no choice to make. After you switch away from a model, CopyThat offers to delete it; installed models that aren't in use also have a Remove action.
 - **Literal mode** returns the recognizer's raw transcript, bypassing the dictionary, rules, commands, and cleanup.
 - **Dictionary** maps recognized phrases to preferred spellings using `phrase=replacement`, one per line.
 - **Spoken commands** (experimental, off by default) interpret "new line", "new paragraph", and "scratch that" within this take. They never edit previously pasted text. Known issues: punctuation around a command can be left behind, ordinary phrases like "a new line of products" also trigger it, and Polish may remove line breaks.
@@ -164,7 +164,7 @@ Models are not stored in this repository. Speech and Polish models download from
 | --- | --- | --- | --- |
 | Parakeet TDT 0.6B v3 | Speech | [goodsmileduck/parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/goodsmileduck/parakeet-tdt-0.6b-v3-onnx), converted from [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | CC-BY-4.0 (NVIDIA original); the conversion is listed as Apache-2.0 |
 | Whisper base, small, medium | Speech | [OpenVINO](https://huggingface.co/OpenVINO) conversions of OpenAI Whisper | Apache-2.0 |
-| Whisper large v3 turbo | Speech | [FluidInference/whisper-large-v3-turbo-int4-ov-npu](https://huggingface.co/FluidInference/whisper-large-v3-turbo-int4-ov-npu), converted from [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | Apache-2.0 (conversion); MIT (OpenAI original) |
+| Whisper large v3 turbo | Meeting transcripts; speech | [OpenVINO/whisper-large-v3-turbo-int8-ov](https://huggingface.co/OpenVINO/whisper-large-v3-turbo-int8-ov), converted from [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | Qwen3 1.7B, 4B, 8B | Polish | [OpenVINO](https://huggingface.co/OpenVINO) conversions of Qwen3 | Apache-2.0 |
 | pyannote segmentation 3.0 | Meeting speakers | [csukuangfj/sherpa-onnx-pyannote-segmentation-3-0](https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0), converted from [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0) | MIT |
 | TitaNet small | Meeting speakers | [csukuangfj/speaker-embedding-models](https://huggingface.co/csukuangfj/speaker-embedding-models) (`nemo_en_titanet_small.onnx`), converted from NVIDIA NeMo [TitaNet small](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/titanet_small) | CC-BY-4.0 |

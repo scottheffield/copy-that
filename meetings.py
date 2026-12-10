@@ -1333,13 +1333,17 @@ class MeetingTranscription:
     """Transcribe a meeting's two tracks and write transcript.md.
 
     get_model returns the loaded speech model or None; busy is true while
-    dictation needs the model.
+    dictation needs the model. final_model, if given, returns a recognizer for the
+    final transcript (Whisper, see meeting_whisper) or None; the speech model's own
+    windows are the transcript when there is none.
     """
+    _final_model = None
 
     def __init__(self, folder, mic, others, get_model, busy, language="en", log=print,
-                 interval=2.0, others_heard=None):
+                 interval=2.0, others_heard=None, final_model=None):
         self.folder, self._log = Path(folder), log
         self._get_model, self._busy, self._language = get_model, busy, language
+        self._final_model = final_model
         self._interval = interval
         self._others_heard = others_heard
         self._tracks = {"mic": TrackTranscriber(mic, busy), "others": TrackTranscriber(others, busy)}
@@ -1374,14 +1378,47 @@ class MeetingTranscription:
             with _finishing_lock:
                 _finishing.pop(self.folder, None)
 
+    def _final_recognizer(self):
+        """Whisper for the final transcript, or None to keep the speech model's windows."""
+        if self._final_model is None:
+            return None
+        try:
+            return self._final_model()
+        except Exception as error:
+            self._log(f"Meeting: Whisper unavailable ({type(error).__name__}); using the speech model")
+            return None
+
     def _finish(self, meta, stopped):
-        pending = dict(self._tracks)
-        while pending and not stopped():
-            for name in list(pending):
-                if pending[name].step(self._get_model(), self._language, final=True):
-                    del pending[name]
-            if pending:
-                time.sleep(0.25)
+        recognizer = self._final_recognizer()
+        live_tracks = self._tracks
+        if recognizer is not None:
+            from meeting_whisper import WhisperTrackTranscriber
+            self._log(f"Meeting: writing the transcript with Whisper on {recognizer.device}")
+            self._tracks = {name: WhisperTrackTranscriber(transcriber.track, self._busy, recognizer, SILENCE_RMS)
+                            for name, transcriber in live_tracks.items()}
+        try:
+            pending = dict(self._tracks)
+            while pending and not stopped():
+                for name in list(pending):
+                    try:
+                        done = pending[name].step(self._get_model(), self._language, final=True)
+                    except Exception as error:
+                        if recognizer is None:
+                            raise
+                        # Whisper failed mid-meeting: the speech model writes the whole transcript.
+                        self._log(f"Meeting: Whisper failed ({type(error).__name__}); using the speech model")
+                        recognizer.close()
+                        recognizer = None
+                        self._tracks = live_tracks
+                        pending = dict(self._tracks)
+                        break
+                    if done:
+                        del pending[name]
+                if pending:
+                    time.sleep(0.25)
+        finally:
+            if recognizer is not None:
+                recognizer.close()
         if pending:
             return False
         heard = self._others_heard
@@ -1423,8 +1460,9 @@ class MeetingSession:
 
     def __init__(self, root, get_model, busy, mic_device=None, language="en", log=print,
                  on_done=lambda folder, ok: None, mic_factory=MicCapture, output_factory=OutputCapture,
-                 clock_now=datetime.now, dictating=lambda: False):
+                 clock_now=datetime.now, dictating=lambda: False, final_model=None):
         self.started = clock_now().replace(microsecond=0)
+        self._final_model = final_model
         self.folder = new_folder(root, self.started)
         self._log, self._on_done = log, on_done
         self._get_model, self._busy, self._language = get_model, busy, language
@@ -1512,7 +1550,8 @@ class MeetingSession:
         self.meta.update(mic_device=self.mic.name, output_devices=[self.output.name])
         save_meta(self.folder, self.meta)
         self._transcription = MeetingTranscription(self.folder, self.mic_track, self.others_track,
-                                                   self._get_model, self._busy, self._language, self._log)
+                                                   self._get_model, self._busy, self._language, self._log,
+                                                   final_model=self._final_model)
         self._live_thread = threading.Thread(target=self._transcription.live, name="meeting-live", daemon=True)
         self._live_thread.start()
 
@@ -1569,7 +1608,8 @@ class MeetingSession:
             save_meta(self.folder, self.meta)
 
 
-def transcribe_folder(folder, get_model, busy, language="en", log=print, stopped=lambda: False):
+def transcribe_folder(folder, get_model, busy, language="en", log=print, stopped=lambda: False,
+                      final_model=None):
     """Transcribe a meeting from its WAV or Opus files (Re-transcribe). An imported
     meeting has no Others track, and its audio is read first if a quit interrupted that."""
     folder = Path(folder)
@@ -1589,7 +1629,8 @@ def transcribe_folder(folder, get_model, busy, language="en", log=print, stopped
         meta["duration_seconds"] = round(max(mic.seconds, others.seconds), 1)
         meta["status"] = "transcribing"
         save_meta(folder, meta)
-        job = MeetingTranscription(folder, mic, others, get_model, busy, language, log)
+        job = MeetingTranscription(folder, mic, others, get_model, busy, language, log,
+                                   final_model=final_model)
         ok = job.finish(meta, stopped)
         meta["status"] = "done" if ok else "interrupted"
     except Exception as error:

@@ -202,7 +202,8 @@ class GUIApp:
 
     def _in_use(self, kind, key):
         if kind == "speech":
-            return key == self._config["model_size"]
+            from meeting_whisper import MODEL_KEY
+            return key in (self._config["model_size"], MODEL_KEY)  # Meetings always use Whisper Turbo
         return key == self._cleanup_key(self._config)
 
     def model_state(self, kind, key):
@@ -257,6 +258,12 @@ class GUIApp:
                 f"You can download {'it' if len(models) == 1 else 'them'} again from Settings.",
                 "Delete", "Keep", lambda: self._delete_models(models))
 
+    def _meeting_whisper(self):
+        """Whisper for a meeting's final transcript, loaded for that meeting only; None
+        until its model is downloaded, and then meetings use the speech model."""
+        from meeting_whisper import load_installed
+        return load_installed(self._config.get("language", "en"), log)
+
     def _show_welcome(self):
         from ui.onboarding import WelcomeWindow
         if not (self._welcome and self._welcome.is_open):
@@ -264,7 +271,8 @@ class GUIApp:
         self._root.after(0, self._welcome.show)
 
     def _start_first_run(self):
-        """Parakeet first so dictation starts sooner, then Qwen3 4B for cleanup."""
+        """Parakeet first so dictation starts sooner, then Qwen3 4B for cleanup, then
+        Whisper Turbo for meeting transcripts."""
         self._first_run = True
         if is_model_downloaded("parakeet"):
             self._download_finished("speech:parakeet", None)
@@ -295,8 +303,13 @@ class GUIApp:
             else:
                 self.download_model("cleanup", "4b")
         elif key == "cleanup:4b":
-            self._first_run = False
             self._enable_first_run_cleanup()
+            if is_model_downloaded("turbo"):
+                self._download_finished("speech:turbo", None)
+            else:
+                self.download_model("speech", "turbo")
+        elif key == "speech:turbo":
+            self._first_run = False
 
     def _enable_first_run_cleanup(self):
         if self._closing:
@@ -596,7 +609,7 @@ class GUIApp:
                 root, lambda: self._engine.speech_model, lambda: self._engine.active,
                 mic_device=self._meeting_mic(), language=self._config.get("language", "en"), log=log,
                 on_done=lambda folder, ok: self._events.put(("action", lambda: self._meeting_done(folder, ok))),
-                dictating=self._dictation_left_out)
+                dictating=self._dictation_left_out, final_model=self._meeting_whisper)
 
         root, fallback = self._config["meetings_dir"], DEFAULT_CONFIG["meetings_dir"]
         try:
@@ -1045,7 +1058,8 @@ class GUIApp:
 
         def run():
             ok = transcribe_folder(folder, lambda: self._engine.speech_model, lambda: self._engine.active,
-                                   self._config.get("language", "en"), log, lambda: self._closing)
+                                   self._config.get("language", "en"), log, lambda: self._closing,
+                                   final_model=self._meeting_whisper)
             self._events.put(("action", lambda: self._meeting_done(folder, ok)))
 
         threading.Thread(target=run, name="meeting-retranscribe", daemon=True).start()
@@ -1081,7 +1095,8 @@ class GUIApp:
                 self._events.put(("action", lambda: self._import_failed(folder, message)))
                 return
             ok = transcribe_folder(folder, lambda: self._engine.speech_model, lambda: self._engine.active,
-                                   self._config.get("language", "en"), log, lambda: self._closing)
+                                   self._config.get("language", "en"), log, lambda: self._closing,
+                                   final_model=self._meeting_whisper)
             self._events.put(("action", lambda: self._meeting_done(folder, ok)))
 
         threading.Thread(target=run, name="meeting-import", daemon=True).start()
