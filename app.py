@@ -374,7 +374,7 @@ class GUIApp:
             return
         self._full_speed = busy
         try:
-            from windows_io import keep_full_speed
+            from desktop import keep_full_speed
             if not keep_full_speed(busy):
                 log("Power throttling: Windows refused the change")
         except Exception as error:
@@ -493,8 +493,9 @@ class GUIApp:
     def _startup_provider():
         """Start with Windows for Settings: (is on, turn on/off), or no setter outside the
         installed app, where there is no executable for Windows to start."""
-        import startup
-        return startup.enabled, startup.set_enabled if getattr(sys, "frozen", False) else None
+        from desktop import startup
+        module = startup()
+        return module.enabled, module.set_enabled if getattr(sys, "frozen", False) else None
 
     def _show_settings(self):
         self._show_main("Settings")  # The last settings tab used
@@ -1201,7 +1202,7 @@ def main():
         return
     if args.self_test:
         from installed_setup import self_test
-        from windows_io import single_instance
+        from desktop import single_instance
         with single_instance() as acquired:
             if not acquired:
                 raise RuntimeError("Quit the tray app before running verification")
@@ -1231,7 +1232,7 @@ def main():
     validate_config(config)
     log(f"CopyThat {version_label()}")  # Which build wrote the lines that follow
 
-    from windows_io import single_instance
+    from desktop import single_instance
     with single_instance() as acquired:
         if not acquired:
             log("CopyThat is already running in the system tray")

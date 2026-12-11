@@ -1006,7 +1006,7 @@ class AudioRecorder:
 # ---------------------------------------------------------------------------
 def type_text(text: str, auto_enter: bool = False, guard=lambda: True, commit=lambda: True):
     """Paste at the checked destination without writing dictated text to logs."""
-    from windows_io import paste_text
+    from desktop import paste_text
     return paste_text(text, auto_enter, guard, commit)
 
 
@@ -1357,7 +1357,7 @@ def main():
 
     validate_config(config)
 
-    from windows_io import single_instance
+    from desktop import single_instance
     with single_instance() as acquired:
         if not acquired:
             log("CopyThat is already running")
