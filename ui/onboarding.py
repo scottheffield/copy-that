@@ -129,7 +129,7 @@ class WelcomeWindow:
             card.set_state(state, fraction)
         speech_done = states[FIRST_RUN[0]] in ("installed", "removable")
         downloading = any(state == "downloading" for state in states.values())
-        rest_done = all(states[item] != "available" for item in FIRST_RUN[1:])
+        rest_done = all(states[item] in ("installed", "removable") for item in FIRST_RUN[1:])
         if speech_done and not downloading and rest_done:
             self._message.configure(text="All set. Hold Ctrl + Win to dictate.", text_color=theme.SUCCESS)
             self._primary.configure(text="Start dictating", state="normal")

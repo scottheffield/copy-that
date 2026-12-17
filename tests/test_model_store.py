@@ -266,3 +266,34 @@ def test_polish_path_must_live_under_models_root(tmp_path):
     (outside / "model.xml").write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match="models folder"):
         model_store.validate_polish_model_directory(outside, models)
+
+
+def test_missing_meeting_model_downloads_on_its_own(app, tmp_path):
+    from dictation_engine import AppState
+    app._engine.state = AppState.LOADING
+    app._fetch_meeting_model()
+    app._downloads.start.assert_not_called()  # Waits for the dictation model to load
+    app._root.after.assert_called_once()
+    app._engine.state, app._engine.active = AppState.READY, True
+    app._fetch_meeting_model()
+    app._downloads.start.assert_not_called()  # Never during a take
+    app._engine.active = False
+    app._fetch_meeting_model()
+    assert app._downloads.start.call_args[0][0] == "speech:turbo"
+
+
+def test_meeting_model_is_not_fetched_twice_or_during_first_run(app, tmp_path):
+    from dictation_engine import MODEL_REGISTRY
+    app._first_run = True
+    app._fetch_meeting_model()
+    app._first_run = False
+    installed_model(tmp_path / MODEL_REGISTRY["turbo"]["local_dir"])
+    app._fetch_meeting_model()
+    app._downloads.start.assert_not_called()
+
+
+def test_meeting_model_shows_queued_until_its_download_fails(app):
+    assert app.model_state("speech", "turbo") == ("queued", 0.0)
+    app._download_finished("speech:turbo", "connection reset")
+    assert app.model_state("speech", "turbo") == ("available", 0.0)  # Settings offers Retry
+    assert app.model_state("speech", "parakeet") == ("available", 0.0)

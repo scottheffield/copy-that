@@ -54,6 +54,7 @@ class GUIApp:
     _compressing = None  # (folder, fraction) while a meeting's audio is being compressed (#61)
     _moving_meetings = False  # True while meetings move to a newly chosen folder
     _recovery_started = False
+    _meeting_model_failed = False  # Whisper Turbo's download failed; Settings offers Retry
 
     def __init__(self, config: dict):
         self._config = config
@@ -153,7 +154,8 @@ class GUIApp:
 
     def run(self):
         """Start the application."""
-        # Runtime loads local files only. Downloads start from an explicit click.
+        # Runtime loads local files only. Downloads start from a click, except Whisper Turbo,
+        # which meetings always use and so is fetched whenever it's missing.
         if is_model_downloaded(self._config["model_size"]):
             self._start_engine()
         else:
@@ -170,6 +172,7 @@ class GUIApp:
         """Start the engine in non-blocking mode."""
         self._engine.start_background()
         self._engine_started = True
+        self._root.after(10_000, self._fetch_meeting_model)
 
     def _restart_engine(self):
         self._engine.stop()
@@ -207,11 +210,15 @@ class GUIApp:
         return key == self._cleanup_key(self._config)
 
     def model_state(self, kind, key):
-        """(state, fraction) for a model card: downloading, available, installed or removable."""
+        """(state, fraction) for a model card: downloading, queued, available, installed or
+        removable. Whisper Turbo is queued, not available, until its automatic download fails."""
+        from meeting_whisper import MODEL_KEY
         fraction = self._downloads.fraction(f"{kind}:{key}")
         if fraction is not None:
             return "downloading", fraction
         if not installed(self._model_dir(kind, key)):
+            if (kind, key) == ("speech", MODEL_KEY) and not self._meeting_model_failed:
+                return "queued", 0.0
             return "available", 0.0
         return ("installed" if self._in_use(kind, key) else "removable"), 1.0
 
@@ -265,6 +272,22 @@ class GUIApp:
         from meeting_whisper import load_installed
         return load_installed(self._config.get("language", "en"), log)
 
+    def _fetch_meeting_model(self):
+        """Meetings always write their transcript with Whisper Turbo, so download it whenever
+        it's missing, as a new install does: after the dictation model has loaded and never
+        during a take. A failed download tries again at the next start, or from Retry."""
+        from meeting_whisper import MODEL_KEY
+        # During first run, the welcome chain fetches it after Polish.
+        if (self._closing or self._first_run or is_model_downloaded(MODEL_KEY)
+                or self._downloads.fraction(f"speech:{MODEL_KEY}") is not None):
+            return
+        if self._engine.active or self._engine.state == AppState.LOADING:
+            self._root.after(5000, self._fetch_meeting_model)
+            return
+        log(f"Downloading {MODEL_KEY} for meeting transcripts")
+        self._meeting_model_failed = False
+        self.download_model("speech", MODEL_KEY)
+
     def _show_welcome(self):
         from ui.onboarding import WelcomeWindow
         if not (self._welcome and self._welcome.is_open):
@@ -286,6 +309,9 @@ class GUIApp:
             return
         if error:
             log(f"Download failed for {key}: {error}")
+            from meeting_whisper import MODEL_KEY
+            if key == f"speech:{MODEL_KEY}":
+                self._meeting_model_failed = True
             message = "Download failed. Check your internet connection and try again."
             self._settings_status(message, "#FF453A")
             if self._welcome:

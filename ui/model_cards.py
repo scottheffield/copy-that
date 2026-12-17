@@ -23,8 +23,12 @@ class ModelCard:
     """
 
     def __init__(self, parent, title, summary, size_gb=None, variable=None, value=None,
-                 on_download=None, on_cancel=None, on_remove=None, on_select=None):
+                 on_download=None, on_cancel=None, on_remove=None, on_select=None,
+                 installed_text="Installed", queued_text=None, download_text=None):
         self._size_gb = size_gb
+        self._installed_text = installed_text
+        self._queued_text = queued_text or size_text(size_gb or 0)
+        self._download_text = download_text or f"Download · {size_text(size_gb or 0)}"
         self._on_download, self._on_cancel, self._on_remove = on_download, on_cancel, on_remove
         self._state = None
         self.frame = ctk.CTkFrame(parent, fg_color=theme.SURFACE, border_color=theme.BORDER,
@@ -76,13 +80,13 @@ class ModelCard:
             if state == "removable" and self._on_remove:
                 ctk.CTkButton(self._status, text="Remove", text_color=theme.MUTED,
                               command=self._on_remove, **link).pack(side="right", padx=(6, 0))
-            ctk.CTkLabel(self._status, text="Installed", text_color=theme.SUCCESS,
+            ctk.CTkLabel(self._status, text=self._installed_text, text_color=theme.SUCCESS,
                          font=ctk.CTkFont(size=12)).pack(side="right")
         elif state == "queued":
-            ctk.CTkLabel(self._status, text=size_text(self._size_gb), text_color=theme.MUTED,
+            ctk.CTkLabel(self._status, text=self._queued_text, text_color=theme.MUTED,
                          font=ctk.CTkFont(size=12)).pack(side="right")
         elif state == "available":
-            ctk.CTkButton(self._status, text=f"Download · {size_text(self._size_gb)}",
+            ctk.CTkButton(self._status, text=self._download_text,
                           command=self._on_download, height=28, width=130,
                           fg_color=theme.BG, hover_color=theme.SELECTED, text_color=theme.TEXT,
                           border_color=theme.BORDER, border_width=1,
