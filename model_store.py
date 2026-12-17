@@ -51,8 +51,13 @@ class _NullFile:
         pass
 
 
-def download(repo, directory, revision=None, progress=None, cancel=None):
-    """Download one snapshot. Cancel deletes the partial folder; a failure keeps it to resume."""
+def download(repo, directory, revision=None, progress=None, cancel=None, files=None, extra=()):
+    """Download one snapshot. Cancel deletes the partial folder; a failure keeps it to resume.
+
+    files: only these names from the repo, or None for all of it.
+    extra: small files from other repos, each {"repo", "revision", "files"}, fetched into
+    the same folder after the main snapshot.
+    """
     from huggingface_hub import HfApi, snapshot_download
     from tqdm.auto import tqdm
 
@@ -81,8 +86,14 @@ def download(repo, directory, revision=None, progress=None, cancel=None):
             return result
 
     try:
+        options = {"allow_patterns": list(files)} if files else {}
         snapshot_download(repo, revision=revision, local_dir=str(directory), tqdm_class=_Bar,
-                          ignore_patterns=["*.md", ".gitattributes", "*.png", "*.jpg"])
+                          ignore_patterns=["*.md", ".gitattributes", "*.png", "*.jpg"], **options)
+        for source in extra:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            snapshot_download(source["repo"], revision=source["revision"], local_dir=str(directory),
+                              tqdm_class=_Bar, ignore_patterns=[], allow_patterns=list(source["files"]))
         if cancel is not None and cancel.is_set():
             raise Cancelled()
     except BaseException:
@@ -93,6 +104,7 @@ def download(repo, directory, revision=None, progress=None, cancel=None):
     if not list(directory.glob("*.xml")) and not list(directory.glob("*.onnx")):
         raise RuntimeError("Downloaded snapshot has no model graphs")
     manifest = {"repo": repo, "revision": revision,
+                **({"extra": [{"repo": s["repo"], "revision": s["revision"]} for s in extra]} if extra else {}),
                 "files": {str(p.relative_to(directory)): p.stat().st_size
                           for p in directory.rglob("*") if p.is_file() and ".cache" not in p.parts
                           and p.name != MANIFEST}}
@@ -121,20 +133,21 @@ class Downloads:
         self._on_done = on_done
         self._download = download_fn
 
-    def start(self, key, repo, revision, directory):
+    def start(self, key, repo, revision, directory, **options):
+        """options go to the download function: files and extra."""
         with self._lock:
             if key in self._jobs:
                 return
             job = {"fraction": 0.0, "cancel": threading.Event()}
             self._jobs[key] = job
-        threading.Thread(target=self._run, args=(key, job, repo, revision, directory),
+        threading.Thread(target=self._run, args=(key, job, repo, revision, directory, options),
                          name=f"download-{key}", daemon=True).start()
 
-    def _run(self, key, job, repo, revision, directory):
+    def _run(self, key, job, repo, revision, directory, options):
         error = None
         try:
             self._download(repo, directory, revision=revision, cancel=job["cancel"],
-                           progress=lambda value: job.__setitem__("fraction", value))
+                           progress=lambda value: job.__setitem__("fraction", value), **options)
         except Cancelled:
             error = "cancelled"
         except Exception as exc:

@@ -105,6 +105,15 @@ def test_sentence_after_a_number_is_capitalized():
     assert apply_rules("numbers one, two, three, four, five. it's late") == "Numbers 1, 2, 3, 4, 5. It's late"
 
 
+def test_issue_key_already_in_digits_gets_its_hyphen():
+    # Fluid Speech Pro writes numbers as digits itself.
+    assert to_digits("see OPS 23 and ops 7", issue_keys=["OPS"]) == "see OPS-23 and OPS-7"
+    assert to_digits("KO 23 is done", issue_keys=["KO"]) == "KO-23 is done"
+    assert to_digits("K0 23 is done", issue_keys=["KO"]) == "KO-23 is done"
+    assert to_digits("OPS-23 and OPSY 23 and OPS 2.5", issue_keys=["OPS"]) == "OPS-23 and OPSY 23 and OPS 2.5"
+    assert to_digits("OPS 23") == "OPS 23"
+
+
 def test_spelled_letters_join_before_numbers():
     assert apply_rules("put this in the PR for K O twenty three", issue_keys=["KO"]) == "Put this in the PR for KO-23"
     assert apply_rules("L O L, it wrote T H U Z Z") == "LOL, it wrote THUZZ"

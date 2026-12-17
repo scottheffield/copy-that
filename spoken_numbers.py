@@ -269,9 +269,18 @@ def _convert(text, aggressive, keys):
     return RANGE.sub(lambda m: str(SMALL[m.group(1).lower()]) + m.group(2), result)
 
 
+def _keyed_digits(text, keys):
+    """A key the model already wrote with digits ("OPS 23") becomes "OPS-23"."""
+    spellings = _issue_keys(keys)
+    if not spellings:
+        return text
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, spellings)) + r")\s+(\d+)\b(?![.,:]\d)", re.I)
+    return pattern.sub(lambda m: spellings[m.group(1).lower()] + "-" + m.group(2), text)
+
+
 def to_digits(text, issue_keys=()):
     """Write spoken numbers as digits where a style guide would."""
-    return _convert(_dates(text), False, issue_keys)
+    return _keyed_digits(_convert(_dates(text), False, issue_keys), issue_keys)
 
 
 def number_values(text, issue_keys=()):

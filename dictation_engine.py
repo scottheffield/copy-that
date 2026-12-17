@@ -157,6 +157,28 @@ MODEL_REGISTRY = {
         "local_dir": "parakeet-tdt-openvino",
         "languages": ["en"],
     },
+    "fluid": {
+        "name": "Fluid Speech Pro",
+        "summary": "English only. A Parakeet fine-tune by FluidVoice. In our tests it was a little "
+                   "more accurate than Parakeet on dictation, at the same speed.",
+        "repo": "FluidVoice-Labs/fluid-speech-pro",
+        "ov_repo": "FluidVoice-Labs/fluid-speech-pro-onnx",
+        "revision": "fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581",
+        # The repo also holds int8, clean-mode and sherpa-onnx graphs; only the fp32 pair is used.
+        "files": ["encoder-model.onnx", "encoder-model.onnx.data", "decoder_joint-model.onnx",
+                  "decoder_joint-model.onnx.data", "vocab.txt", "config.json", "LICENSE", "NOTICE"],
+        # Same mel features as Parakeet; the Fluid repo has no preprocessor graph of its own.
+        "extra": [{"repo": "goodsmileduck/parakeet-tdt-0.6b-v3-onnx",
+                   "revision": "cd3de0d7a01b8981c51ce17a4667a2177f6e09d6",
+                   "files": ["nemo128.onnx"]}],
+        "size_gb": 2.67,
+        "description": "630M parameters. Fluid Speech Pro by FluidVoice, built on NVIDIA Parakeet TDT "
+                       "0.6B v3 and Moondream Parakeet Ultra. CC BY 4.0.",
+        "preferred_device": "GPU",
+        "backend": "parakeet",
+        "local_dir": "fluid-speech-pro-onnx",
+        "languages": ["en"],
+    },
 }
 
 # Optional AI cleanup models ("Polish" in the UI), also pinned. Rules-only cleanup needs no model.
@@ -1306,7 +1328,8 @@ def run_setup():
     subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(requirements_file)], check=True)
     config = load_config()
     info = MODEL_REGISTRY[config["model_size"]]
-    download(info["ov_repo"], MODEL_DIR / info["local_dir"], revision=info["revision"])
+    download(info["ov_repo"], MODEL_DIR / info["local_dir"], revision=info["revision"],
+             files=info.get("files"), extra=info.get("extra", ()))
     cleanup = CLEANUP_REGISTRY["4b"]
     cleanup_path = MODEL_DIR / cleanup["local_dir"]
     download(cleanup["repo"], cleanup_path, revision=cleanup["revision"])

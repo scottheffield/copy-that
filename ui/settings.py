@@ -950,8 +950,9 @@ class SettingsWindow:
             self._cards.pop(key)
 
         models = get_models_for_language(self._get_selected_lang_code())
-        # Recommended first, then Whisper from smallest to largest.
-        for key in sorted(models, key=lambda k: (k != "parakeet", models[k]["size_gb"])):
+        # Recommended first, then other Parakeet models, then Whisper from smallest to largest.
+        for key in sorted(models, key=lambda k: (k != "parakeet", models[k]["backend"] != "parakeet",
+                                                 models[k]["size_gb"])):
             info = models[key]
             self._card("speech", key, self._model_rows_frame, info["name"], info["summary"],
                        self._model_radio_var, key, info["size_gb"])
