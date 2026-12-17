@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.6.0"
+VERSION = "0.5.3"
 # Written by scripts/build_windows.py into the packaged app.
 COMMIT_FILE = "build_commit.txt"
 
