@@ -8,6 +8,13 @@ def size_text(size_gb):
     return f"{size_gb:.1f} GB" if size_gb >= 1 else f"{round(size_gb * 1000)} MB"
 
 
+def summary_wrap(card_width, scaling, pad_left):
+    """Wraplength, in unscaled px, that keeps a summary inside a card `card_width`
+    physical px wide. Configure events give physical px, while CTk multiplies
+    wraplength and padding by the display scaling, so divide first."""
+    return max(150, int(card_width / scaling) - pad_left - 12 - 8)
+
+
 class ModelCard:
     """Name, one-line trade-off, and a status: Installed, Download, or progress.
 
@@ -38,10 +45,11 @@ class ModelCard:
         self._status.pack(side="right")
         self._summary = ctk.CTkLabel(self.frame, text=summary, text_color=theme.MUTED,
                                      anchor="w", justify="left", wraplength=420)
-        self._summary.pack(fill="x", padx=(40 if variable is not None else 12, 12), pady=(2, 10))
+        pad_left = 40 if variable is not None else 12
+        self._summary.pack(fill="x", padx=(pad_left, 12), pady=(2, 10))
         # Wrap to the card's real width so long lines never clip.
         self.frame.bind("<Configure>", lambda e: self._summary.configure(
-            wraplength=max(200, e.width - 70)))
+            wraplength=summary_wrap(e.width, self._summary._get_widget_scaling(), pad_left)))
         self._bar = self._percent = None
 
     def pack(self, **kwargs):
