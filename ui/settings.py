@@ -476,21 +476,24 @@ class SettingsWindow:
         meeting_model = MODEL_REGISTRY[MODEL_KEY]
         ctk.CTkLabel(scroll, text="Meetings", fg_color="transparent",
                      font=ctk.CTkFont(size=13, weight="bold"), text_color=_SECTION_TEXT).pack(**pad, anchor="w")
-        ctk.CTkLabel(scroll, text="Writes the final transcript of each meeting and imported recording. "
-                     "Live text during a call uses your speech recognition model. Until this model is "
-                     "downloaded, meetings use that model too.",
+        ctk.CTkLabel(scroll, text="Whisper Turbo writes the final transcript of every meeting and "
+                     "imported recording automatically; there's nothing to turn on. Live text during a "
+                     "call uses your speech recognition model, and so do final transcripts until "
+                     "Whisper Turbo has downloaded.",
                      text_color=_DESC_TEXT, anchor="w", justify="left",
                      wraplength=480).pack(padx=20, anchor="w", fill="x")
         meeting_frame = ctk.CTkFrame(scroll, fg_color="transparent")
         meeting_frame.pack(padx=20, pady=(4, 12), fill="x")
+        # It downloads on its own, so the card has no Download or Cancel: only Retry after a failure.
         actions = {}
         if self._models is not None:
-            actions = dict(on_download=lambda: self._models.download_model("speech", MODEL_KEY),
-                           on_cancel=lambda: self._models.cancel_download("speech", MODEL_KEY))
+            actions = dict(on_download=lambda: self._models.download_model("speech", MODEL_KEY))
         self._cards[("meeting", MODEL_KEY)] = ModelCard(
             meeting_frame, f"Meeting transcripts: {meeting_model['name']}",
             "More accurate than Parakeet on calls and on recordings of a room. Takes about 5 "
-            "minutes per hour of meeting, after it ends.", meeting_model["size_gb"], **actions).pack(fill="x", pady=3)
+            "minutes per hour of meeting, after it ends.", meeting_model["size_gb"],
+            installed_text="In use", queued_text="Downloads automatically",
+            download_text="Retry download", **actions).pack(fill="x", pady=3)
         self._on_cleanup_change()
         self._poll_models()
 
