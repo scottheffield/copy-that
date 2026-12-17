@@ -89,6 +89,7 @@ The sidebar holds **Home**, **Meetings**, **Dictation**, and **Dictionary**, wit
 
 - **Microphone** chooses a particular input device or follows the Windows default. A selected microphone is remembered by its name and audio API. If it disappears, select another microphone.
 - **Speech recognition** and **Polish** (in Settings > Models) use the same model cards. Each shows Installed, a Download button with its size, or download progress with Cancel. Only installed models can be selected; click Apply to load one. The speech model and Polish model are independent. **Meetings** shows the model that writes meeting transcripts, Whisper Turbo, with a Download button if it isn't installed; there's no choice to make. After you switch away from a model, CopyThat offers to delete it; installed models that aren't in use also have a Remove action.
+- **Fluid Speech Pro** is an optional alternative to Parakeet in Settings > Models: a fine-tune of the same model, by FluidVoice. On 200 dictation takes it differed from Whisper Turbo 4.3% of the time against Parakeet's 5.7%, and dropped fewer words at the start and end of a take, at the same speed. On meeting recordings it was no better, and slightly worse in noisy rooms. It writes numbers as digits itself.
 - **Literal mode** returns the recognizer's raw transcript, bypassing the dictionary, rules, commands, and cleanup.
 - **Dictionary** maps recognized phrases to preferred spellings using `phrase=replacement`, one per line.
 - **Spoken commands** (experimental, off by default) interpret "new line", "new paragraph", and "scratch that" within this take. They never edit previously pasted text. Known issues: punctuation around a command can be left behind, ordinary phrases like "a new line of products" also trigger it, and Polish may remove line breaks.
@@ -154,6 +155,8 @@ Context can only correct spelling. If the recognizer hears a different word enti
 
 Opt-in take logging and `scripts/replay_takes.py` re-run saved transcripts through the current rules and Polish, then compare the results with an earlier run. Most of the tuning above came from that loop. It also caught a context "win" that was actually wrong, the "Google Drive" swap above.
 
+`scripts/compare_speech_models.py` runs saved takes, or a meeting's tracks, through two or more Parakeet-family models on the GPU and reports time and word differences, with Whisper as an optional tie-breaker.
+
 One reverted fix is worth repeating: a check for missed key releases stopped every take at once, because the hotkey's own keys are swallowed by the hook and `GetAsyncKeyState` reports them as up. After any keyboard hook change, try the real hotkey.
 
 ## Models
@@ -163,6 +166,7 @@ Models are not stored in this repository. Speech and Polish models download from
 | Model | Used for | Source | License |
 | --- | --- | --- | --- |
 | Parakeet TDT 0.6B v3 | Speech | [goodsmileduck/parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/goodsmileduck/parakeet-tdt-0.6b-v3-onnx), converted from [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | CC-BY-4.0 (NVIDIA original); the conversion is listed as Apache-2.0 |
+| Fluid Speech Pro | Speech (optional) | [FluidVoice-Labs/fluid-speech-pro-onnx](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx): Fluid Speech Pro by FluidVoice, built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra. Its audio preprocessor (`nemo128.onnx`) comes from the Parakeet conversion above | CC-BY-4.0 |
 | Whisper base, small, medium | Speech | [OpenVINO](https://huggingface.co/OpenVINO) conversions of OpenAI Whisper | Apache-2.0 |
 | Whisper large v3 turbo | Meeting transcripts; speech | [OpenVINO/whisper-large-v3-turbo-int8-ov](https://huggingface.co/OpenVINO/whisper-large-v3-turbo-int8-ov), converted from [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | Qwen3 1.7B, 4B, 8B | Polish | [OpenVINO](https://huggingface.co/OpenVINO) conversions of Qwen3 | Apache-2.0 |

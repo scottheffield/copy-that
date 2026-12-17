@@ -64,6 +64,37 @@ def test_snapshot_without_graphs_is_not_installed(hub, tmp_path):
     assert not installed(tmp_path / "m")
 
 
+def test_download_takes_listed_files_and_extras_from_other_repos(monkeypatch, tmp_path):
+    import huggingface_hub
+    repos = {"org/model": {"encoder.onnx": "graph", "encoder.int8.onnx": "small graph"},
+             "org/base": {"nemo128.onnx": "mel", "encoder.onnx": "other graph"}}
+    calls = []
+
+    def snapshot_download(repo, revision, local_dir, tqdm_class, ignore_patterns, allow_patterns=None):
+        calls.append((repo, revision, allow_patterns))
+        for name, body in repos[repo].items():
+            if allow_patterns is None or name in allow_patterns:
+                (Path(local_dir) / name).write_text(body)
+        return local_dir
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    manifest = download("org/model", tmp_path / "m", revision="abc", files=["encoder.onnx"],
+                        extra=[{"repo": "org/base", "revision": "def", "files": ["nemo128.onnx"]}])
+    assert calls == [("org/model", "abc", ["encoder.onnx"]), ("org/base", "def", ["nemo128.onnx"])]
+    assert manifest["files"] == {"encoder.onnx": 5, "nemo128.onnx": 3}
+    assert manifest["extra"] == [{"repo": "org/base", "revision": "def"}]
+    model_store.verify(tmp_path / "m")
+
+
+def test_downloads_pass_sources_to_the_download(tmp_path):
+    finished, seen = threading.Event(), {}
+
+    def record(repo, directory, revision, cancel, progress, **options):
+        seen.update(options)
+    jobs = Downloads(on_done=lambda key, error: finished.set(), download_fn=record)
+    jobs.start("speech:fluid", "org/model", "abc", tmp_path, files=["a.onnx"], extra=[])
+    assert finished.wait(2) and seen == {"files": ["a.onnx"], "extra": []}
+
+
 def test_downloads_report_progress_and_completion(tmp_path):
     release, finished = threading.Event(), threading.Event()
     results = []
@@ -139,6 +170,19 @@ def test_download_uses_pinned_revision(app, tmp_path):
     info = MODEL_REGISTRY["parakeet"]
     app._downloads.start.assert_called_once_with(
         "speech:parakeet", info["ov_repo"], info["revision"], tmp_path / info["local_dir"])
+
+
+def test_fluid_download_fetches_only_its_fp32_graphs_and_parakeets_preprocessor(app, tmp_path):
+    from dictation_engine import MODEL_REGISTRY
+    app.download_model("speech", "fluid")
+    info = MODEL_REGISTRY["fluid"]
+    app._downloads.start.assert_called_once_with(
+        "speech:fluid", info["ov_repo"], info["revision"], tmp_path / info["local_dir"],
+        files=info["files"], extra=info["extra"])
+    assert "encoder-model.onnx.data" in info["files"] and not any("int8" in name for name in info["files"])
+    assert info["extra"][0]["repo"] == MODEL_REGISTRY["parakeet"]["ov_repo"]
+    assert info["extra"][0]["revision"] == MODEL_REGISTRY["parakeet"]["revision"]
+    assert info["backend"] == "parakeet"
 
 
 def test_switching_models_offers_old_ones_for_deletion(app, tmp_path, monkeypatch):

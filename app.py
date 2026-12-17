@@ -218,7 +218,8 @@ class GUIApp:
     def download_model(self, kind, key):
         info = self._model_info(kind, key)
         repo = info["ov_repo"] if kind == "speech" else info["repo"]
-        self._downloads.start(f"{kind}:{key}", repo, info["revision"], self._model_dir(kind, key))
+        sources = {name: info[name] for name in ("files", "extra") if name in info}
+        self._downloads.start(f"{kind}:{key}", repo, info["revision"], self._model_dir(kind, key), **sources)
 
     def cancel_download(self, kind, key):
         self._downloads.cancel(f"{kind}:{key}")
