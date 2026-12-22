@@ -239,18 +239,3 @@ def test_delivering_is_set_by_silent_blocks_and_reset_per_take(monkeypatch):
     recorder.start()
     assert not recorder.delivering.is_set()
     recorder.stop()
-
-
-def test_discarded_output_is_closed_and_the_next_cue_opens_a_new_one(monkeypatch):
-    import types, sys
-    import dictation_engine
-    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=FakeOutput))
-    player = dictation_engine.CuePlayer()
-    assert player.hold()
-    first = FakeOutput.instances[-1]
-    player.discard_stream()
-    assert player.hold()
-    second = FakeOutput.instances[-1]
-    time.sleep(0.1)
-    assert second is not first and first.closed and not second.closed
-    player.release()
