@@ -397,11 +397,19 @@ def test_welcome_downloads_on_one_click(root):
     assert started == [True]
     models.states = {("speech", "parakeet"): ("installed", 1.0), ("cleanup", "4b"): ("downloading", 0.3)}
     welcome._poll()
-    assert welcome._primary.cget("text") == "Close"
+    labels = lambda: (welcome._primary.cget("text"), welcome._secondary.cget("text"))
+    assert labels() == ("Start dictating", "Stop downloads")
     # Polish is done; the meeting model still has to download, so it isn't "All set" yet.
     models.states = {("speech", "parakeet"): ("installed", 1.0), ("cleanup", "4b"): ("installed", 1.0)}
     welcome._poll()
-    assert welcome._primary.cget("text") == "Close"
+    assert labels() == ("Start dictating", "Stop downloads")
+    # Stopped: dictating closes the window, and the rest can still be downloaded.
+    welcome._secondary_click()
+    welcome._poll()
+    assert labels() == ("Download the rest", "Start dictating") and welcome.is_open
+    welcome._primary_click()
+    welcome._poll()
+    assert started == [True, True] and labels() == ("Start dictating", "Stop downloads")
     models.states[("speech", "turbo")] = ("installed", 1.0)
     welcome._poll()
     assert welcome._primary.cget("text") == "Start dictating"

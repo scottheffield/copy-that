@@ -70,7 +70,7 @@ def test_menu_groups_dictation_meetings_and_settings():
     shown = ["---" if item is pystray.Menu.SEPARATOR else item.text
              for item in tray._build_menu().items if item is pystray.Menu.SEPARATOR or item.visible]
     assert shown == ["Open CopyThat", "---", "Start dictation", "Dictation history", "---",
-                     "Record meeting", "Open meetings folder", "---", "Settings", "---", "Quit"]
+                     "Record meeting", "Open meetings folder", "---", "Settings", "---", "Quit CopyThat"]
 
 
 def test_tooltip_has_a_line_per_part_and_fits_windows():
@@ -89,3 +89,21 @@ def test_tooltip_follows_the_meeting():
     assert tray.tooltip().endswith("Dictation: Ready")
     line["text"] = "Meeting: recording since 9:02 AM"
     assert tray.tooltip().splitlines()[-1] == "Meeting: recording since 9:02 AM"
+
+
+def test_quit_asks_only_while_a_meeting_records(monkeypatch):
+    import app as app_module
+    import ui.dialogs
+    gui = app_module.GUIApp.__new__(app_module.GUIApp)
+    gui._root, gui._quit_prompt = None, None
+    quits, asked, recording = [], [], [False]
+    gui._quit = lambda: quits.append(1)
+    gui._meeting_recording = lambda: recording[0]
+    monkeypatch.setattr(ui.dialogs, "confirm", lambda _root, _title, _message, yes, no, go: asked.append((yes, no, go)))
+    gui._ask_to_quit()
+    assert quits == [1] and asked == []
+    recording[0] = True
+    gui._ask_to_quit()
+    assert quits == [1] and asked[0][:2] == ("Stop and quit", "Keep recording")
+    asked[0][2]()
+    assert quits == [1, 1]
