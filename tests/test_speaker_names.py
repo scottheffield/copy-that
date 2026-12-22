@@ -1,4 +1,6 @@
 """Naming speakers, moving a line, merging and adding speakers (#44 part 2)."""
+import pytest
+
 import meetings
 from audio_chunks import TimedWord
 
@@ -205,3 +207,27 @@ def test_a_meeting_without_word_times_does_not_ask(tmp_path):
     folder.mkdir()
     meetings.write_meta(folder, META)
     assert not meetings.should_ask_names(folder)
+
+
+@pytest.mark.parametrize("typed, saved", [("Jordan", ["Jordan"]), ("Alex", []), ("  ", []), ("Sam", [])])
+def test_done_keeps_a_typed_name_but_not_an_unconfirmed_guess(monkeypatch, typed, saved):
+    from ui import meetings_page
+    page = meetings_page.MeetingsPage.__new__(meetings_page.MeetingsPage)
+    named, finished = [], []
+    monkeypatch.setattr(meetings_page.meetings, "name_speaker", lambda _folder, _label, name: named.append(name))
+    page._finish_naming = finished.append
+    page._done_naming("folder", {"label": "Speaker 1", "name": "Sam", "named": False, "guess": "Alex"}, typed)
+    assert named == saved and finished == ["folder"]
+
+
+def test_done_stays_open_when_the_name_cannot_be_saved(monkeypatch):
+    from ui import meetings_page
+    page = meetings_page.MeetingsPage.__new__(meetings_page.MeetingsPage)
+
+    def fail(*_args):
+        raise OSError("in use")
+    monkeypatch.setattr(meetings_page.meetings, "name_speaker", fail)
+    messages, finished = [], []
+    page._status, page._finish_naming = lambda text, _color: messages.append(text), finished.append
+    page._done_naming("folder", {"label": "Speaker 1", "name": "Speaker 1", "named": False, "guess": None}, "Jordan")
+    assert finished == [] and messages
