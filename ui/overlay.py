@@ -81,6 +81,7 @@ class OverlayWindow:
         "toggle": "Click the stop button to finish",
     }
     NO_FIELD_HINT = "No text field  ·  Shift+Alt+Z pastes it later"
+    MIC_WAKING_HINT = "Waking mic…"
     MIC_SILENT_HINT = "No sound from your mic  ·  check it isn't muted"
     RETAINED_HINT = "Click into a text field, then press Shift+Alt+Z"
 
@@ -120,6 +121,7 @@ class OverlayWindow:
         self._rec_hint = ""
         self._no_field = False
         self._mic_silent = False
+        self._mic_waking = False
         self._anchor = None  # caret (left, top, right, bottom) of the destination field
         self._wave: deque[float] = deque(maxlen=26)
         self._show_balloon = True
@@ -466,6 +468,7 @@ class OverlayWindow:
         self._rec_start = time.time()
         self._rec_hint = self.HINTS["held"]
         self._no_field, self._mic_silent, self._anchor = False, False, None
+        self._mic_waking = False
         self._wave.clear()
         self._bubble, self._revealed = True, False
         self._bubble_text, self._bubble_status = "", "recording"
@@ -489,6 +492,16 @@ class OverlayWindow:
         if self._revealed:
             self._layout()
         elif silent:
+            self._reveal()
+
+    def set_mic_waking(self, waking):
+        """Say the mic isn't recording yet, until its first audio arrives."""
+        if self._state != "recording" or waking == self._mic_waking:
+            return
+        self._mic_waking = waking
+        if self._revealed:
+            self._layout()
+        elif waking:
             self._reveal()
 
     def set_field(self, editable, caret):
@@ -649,6 +662,8 @@ class OverlayWindow:
         if self._bubble_text:
             color = self.TEXT if self._bubble_status in ("retained", "notice") else self.LIVE_TEXT
             lines.append((self._bubble_text, color, ("Segoe UI", self.BALLOON_FONT_SIZE)))
+        elif recording and self._mic_waking:
+            lines.append((self.MIC_WAKING_HINT, self.AMBER, ("Segoe UI", self.BALLOON_FONT_SIZE)))
         elif recording and self._show_balloon:
             lines.append(("Listening…", self.TEXT_DIM, ("Segoe UI", self.BALLOON_FONT_SIZE)))
         hint = self._rec_hint if recording else (

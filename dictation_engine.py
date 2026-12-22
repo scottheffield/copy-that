@@ -865,6 +865,10 @@ class AudioRecorder:
         # Set when the device delivers non-zero audio; USB speakerphones send
         # ~0.3s of exact zeros while waking, during which speech is lost.
         self.live = threading.Event()
+        # Set by the first block of any kind, zeros included. A mic that is still
+        # connecting (e.g. a Bluetooth headset changing modes) sends no blocks at all,
+        # while a noise-gated one sends zeros until you speak.
+        self.delivering = threading.Event()
         self.input_device = input_device
         self.on_timeout = on_timeout
         self.on_warning = on_warning
@@ -892,6 +896,7 @@ class AudioRecorder:
             self._frames = []
             self.recording = True
         self.live.clear()
+        self.delivering.clear()
         self._zero_run, self._silent, self.silent_at = 0, False, None
         recorded = [0]
 
@@ -900,6 +905,7 @@ class AudioRecorder:
                 if self.recording:
                     self._frames.append(indata.copy())
             recorded[0] += frames
+            self.delivering.set()
             if not self.live.is_set():
                 if indata.any():
                     self.live.set()
@@ -1009,6 +1015,22 @@ class AudioRecorder:
         if not frames:
             return np.array([], dtype=np.float32)
         return np.concatenate(frames, axis=0).flatten()
+
+    def device_name(self):
+        """The microphone in use, for the log; None when Windows won't say."""
+        try:
+            if self.input_device is not None:
+                import sounddevice as sd
+                return sd.query_devices(self.input_device)["name"]
+            import comtypes
+            from audio_endpoints import DefaultMicrophone
+            comtypes.CoInitialize()
+            try:
+                return DefaultMicrophone().name()
+            finally:
+                comtypes.CoUninitialize()
+        except Exception:
+            return None
 
     @property
     def audio_level(self) -> float:
@@ -1190,6 +1212,23 @@ class CuePlayer:
             self._held = True
         return self.open()
 
+    def discard_stream(self):
+        """Drop the open output so the next cue opens a new one.
+
+        When one device is both mic and speaker, waking the mic can leave an output
+        opened beforehand accepting audio that is never heard.
+        """
+        with self._open_lock:  # Includes a stream that is still opening.
+            with self._lock:
+                stream, self._stream = self._stream, None
+                self._pending.clear()
+        if stream:
+            try:
+                stream.abort()  # Silence it now; closing can be slow.
+            except Exception:
+                pass
+            threading.Thread(target=self._close_stream, args=(stream,), daemon=True).start()
+
     def release(self):
         with self._lock:
             self._held = False
@@ -1267,8 +1306,10 @@ def _play_wav(wav: bytes):
         pass
 
 
-def chime_start():
-    """Subtle single pluck once the mic is delivering audio."""
+def chime_start(reopen=False):
+    """Subtle single pluck once the mic is delivering audio; reopen after a slow mic wake."""
+    if reopen:
+        _cues.discard_stream()
     _cues.hold()
     _cues.play(_pluck_samples(440.0), _generate_pluck(440.0))
 
