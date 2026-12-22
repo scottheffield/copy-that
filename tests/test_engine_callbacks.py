@@ -429,7 +429,7 @@ class TestStartCue:
         app._takes._recording = object()
         events, cues = [], []
         app.add_callback(lambda state, data: events.append(data))
-        patches = [patch("dictation_engine.chime_start", lambda reopen=False: cues.append(reopen)),
+        patches = [patch("dictation_engine.chime_start", lambda: cues.append("cue")),
                    patch("dictation_engine.chime_stop", lambda: None),
                    patch("dictation_engine.release_cues", lambda: None)]
         for p in patches:
@@ -451,7 +451,7 @@ class TestStartCue:
         app.recorder.live.set()
         app._cue_transition(True)
         time.sleep(0.2)
-        assert cues == [False] and events == []
+        assert cues == ["cue"] and events == []
         self._end(app)
 
     def test_a_mic_that_sends_zeros_until_you_speak_still_cues(self):
@@ -459,7 +459,7 @@ class TestStartCue:
         app.recorder.delivering.set()
         app._cue_transition(True)
         time.sleep(0.4)
-        assert cues == [False] and events == []
+        assert cues == ["cue"] and events == []
         self._end(app)
 
     def test_a_mic_that_sends_nothing_cues_only_once_it_wakes(self):
@@ -470,7 +470,7 @@ class TestStartCue:
         app.recorder.delivering.set()
         app.recorder.live.set()
         time.sleep(0.3)
-        assert cues == [True]
+        assert cues == ["cue"]
         assert events[2:] == [{"mic_waking": False}, {"mic_silent": False}]
         self._end(app)
 
@@ -493,3 +493,35 @@ class TestStartCue:
         time.sleep(0.25)
         assert events == [{"mic_waking": True}] and cues == []
         self._end(app)
+
+    def test_the_cue_uses_the_output_opened_at_the_hotkey(self, monkeypatch):
+        """A headset dropped the whole cue when a slow wake opened a new output for it."""
+        import sys, types
+        import dictation_engine
+        opened = []
+
+        class Output:
+            def __init__(self, **_kwargs):
+                opened.append(self)
+
+            def start(self):
+                pass
+
+            stop = close = start
+        app, _events, _cues = self._take()
+        self.teardown_method()
+        self._patches = []
+        player = dictation_engine.CuePlayer()
+        monkeypatch.setattr(dictation_engine, "_cues", player)
+        monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=Output))
+        monkeypatch.setattr(dictation_engine, "sound_mapper", lambda _kind: None)
+        player.hold()
+        app._cue_transition(True)
+        time.sleep(0.25)  # Past the grace: a slow wake
+        player._last_fill = time.monotonic()  # The output is alive
+        app.recorder.delivering.set()
+        app.recorder.live.set()
+        time.sleep(0.2)
+        assert len(opened) == 1 and len(player._pending) == 1
+        self._end(app)
+        player.release()
