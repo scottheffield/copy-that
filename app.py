@@ -12,6 +12,7 @@ import argparse
 import queue
 import threading
 import time
+from datetime import date
 import customtkinter as ctk
 
 from pathlib import Path
@@ -521,18 +522,20 @@ class GUIApp:
         )
         self._root.after(0, lambda: self._settings_win.show(page))
 
-    TRAY_NOTES = 3  # One short note is easy to miss
+    TRAY_NOTE_DAYS = 3  # One short note is easy to miss
 
     def _main_closed(self):
-        """Say, the first few times, that closing the window doesn't quit CopyThat."""
-        shown = self._config.get("tray_notes_shown", 0)
-        if (shown >= self.TRAY_NOTES or self._closing or self._engine.active
+        """Say, on the first few days it happens, that closing the window doesn't quit CopyThat."""
+        today, days = date.today().isoformat(), self._config.get("tray_note_days", [])
+        new_day = today not in days
+        if ((new_day and len(days) >= self.TRAY_NOTE_DAYS) or self._closing or self._engine.active
                 or self._engine.state == AppState.LOADING):
             return  # While the pill is busy, the next close says it instead.
         self._overlay.show_notice("CopyThat is still on. Hold Ctrl+Win to dictate. To quit, right-click "
-                                  "its icon by the clock.", "Still on", seconds=7.0)
-        self._config["tray_notes_shown"] = shown + 1
-        self._save_quietly()
+                                  "its icon by the clock.", "Still on", seconds=7.0, by_tray=True)
+        if new_day:
+            self._config["tray_note_days"] = [*days, today]
+            self._save_quietly()
 
     @staticmethod
     def _startup_provider():

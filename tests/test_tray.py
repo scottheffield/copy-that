@@ -124,18 +124,23 @@ def test_quit_asks_about_unsaved_settings_before_the_meeting():
     assert steps == ["show", "ask", "quit"]
 
 
-def test_closing_the_window_says_copythat_stays_on_three_times():
+def test_closing_the_window_says_copythat_stays_on_for_three_days(monkeypatch):
     import app as app_module
+    from datetime import date
     from types import SimpleNamespace
     gui = app_module.GUIApp.__new__(app_module.GUIApp)
-    notes = []
+    notes, today = [], [date(2026, 12, 1)]
+    monkeypatch.setattr(app_module, "date", SimpleNamespace(today=lambda: today[0]))
     gui._config, gui._closing = {}, False
     gui._engine = SimpleNamespace(active=True, state=app_module.AppState.READY)
-    gui._overlay = SimpleNamespace(show_notice=lambda text, label, seconds: notes.append(text))
+    gui._overlay = SimpleNamespace(show_notice=lambda text, label, seconds, by_tray: notes.append((text, by_tray)))
     gui._save_quietly = lambda: None
     gui._main_closed()
     assert notes == []  # The bubble belongs to the take; this close doesn't count
     gui._engine.active = False
-    for _ in range(5):
-        gui._main_closed()
-    assert len(notes) == 3 and "still on" in notes[0]
+    for day in (1, 2, 9, 10, 11):
+        today[0] = date(2026, 12, day)
+        for _ in range(4):
+            gui._main_closed()  # Every close that day, not just the first
+    assert len(notes) == 12 and "still on" in notes[0][0] and notes[0][1] is True
+    assert gui._config["tray_note_days"] == ["2026-12-01", "2026-12-02", "2026-12-09"]
