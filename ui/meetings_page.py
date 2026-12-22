@@ -1396,7 +1396,7 @@ class MeetingsPage:
         entry.bind("<Return>", save)
         entry.bind("<Escape>", lambda _e: self._finish_naming(folder))
         for text, command, primary in (("Save", save, True), ("Skip", lambda: self._next_speaker(folder), False),
-                                       ("Done", lambda: self._finish_naming(folder), False)):
+                                       ("Done", lambda: self._done_naming(folder, speaker, entry.get()), False)):
             button = self._button(row, text, command, primary=primary)
             button.pack_configure(padx=(0, 8) if text != "Done" else 0, pady=0)
         ctk.CTkLabel(card, text="Enter saves and moves on. A name you already gave someone joins the two.",
@@ -1426,16 +1426,26 @@ class MeetingsPage:
             self._update_controls()
 
     def _save_name(self, folder, speaker, name):
+        if self._name_speaker(folder, speaker, name):
+            self._next_speaker(folder)
+
+    def _name_speaker(self, folder, speaker, name):
+        """Save a speaker's name if it is new; False if it couldn't be saved."""
         name = " ".join(name.split())
         if not name or name == speaker["name"]:
-            self._next_speaker(folder)
-            return
+            return True
         try:
             meetings.name_speaker(folder, speaker["label"], name)
         except (OSError, ValueError, KeyError) as error:
             self._status(f"Couldn't name the speaker ({type(error).__name__})", "#FF453A")
-            return
-        self._next_speaker(folder)
+            return False
+        return True
+
+    def _done_naming(self, folder, speaker, name):
+        """Done: keep a name that was typed, but not a guess nobody confirmed."""
+        guessed = not speaker["named"] and " ".join(name.split()) == speaker["guess"]
+        if guessed or self._name_speaker(folder, speaker, name):
+            self._finish_naming(folder)
 
     def _next_speaker(self, folder):
         if self._naming is None:

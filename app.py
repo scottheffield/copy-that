@@ -60,6 +60,7 @@ class GUIApp:
         self._config = config
         self._events = queue.SimpleQueue()
         self._closing = False
+        self._quit_prompt = None  # The open "Stop the meeting and quit?" dialog
         self._engine_started = False
         self._downloads = Downloads(on_done=lambda key, error: self._events.put(
             ("action", lambda: self._download_finished(key, error))))
@@ -112,7 +113,7 @@ class GUIApp:
         # Tray
         self._tray = TrayManager(
             on_toggle=lambda: self._events.put(("action", self._engine.toggle_recording)),
-            on_quit=lambda: self._events.put(("action", self._quit)),
+            on_quit=lambda: self._events.put(("action", self._ask_to_quit)),
             on_settings=lambda: self._events.put(("action", self._show_settings)),
             on_history=lambda: self._events.put(("action", self._show_history)),
             on_open=lambda: self._events.put(("action", self._show_main)),
@@ -1197,6 +1198,22 @@ class GUIApp:
             log(f"Could not show a notification ({type(error).__name__})")
 
     # -- Quit --------------------------------------------------------------
+
+    def _ask_to_quit(self):
+        """Quit from the tray menu; a meeting that is still recording is only stopped on purpose."""
+        if not self._meeting_recording():
+            self._quit()
+            return
+        if self._quit_prompt is not None and self._quit_prompt.winfo_exists():
+            self._quit_prompt.lift()
+            self._quit_prompt.focus_force()
+            return
+        from ui.dialogs import confirm
+        self._quit_prompt = confirm(
+            self._root, "Stop the meeting and quit?",
+            "A meeting is still recording. The audio so far is kept; to get its transcript, open it "
+            "in Meetings later and click Re-transcribe.",
+            "Stop and quit", "Keep recording", self._quit)
 
     def _quit(self):
         self._closing = True
