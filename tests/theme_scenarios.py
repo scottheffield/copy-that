@@ -1465,6 +1465,45 @@ def test_closing_with_unsaved_changes_asks_first(root, monkeypatch):
     window._win.destroy()
 
 
+def _mic(index, name):
+    return {"index": index, "name": name, "label": name, "key": f"Windows WASAPI:{name}"}
+
+
+def test_the_mic_list_follows_what_is_connected(root):
+    laptop, headset = _mic(4, "Laptop"), _mic(7, "Headset")
+    saved = []
+    config = {**DEFAULT_CONFIG, "input_device": 7, "input_device_key": headset["key"]}
+    window = SettingsWindow(root, config, [laptop], saved.append)
+    window.show("General")
+    shown = lambda: window._mic_dropdown.cget("values")
+    # The chosen mic is away: it stays chosen, also when another setting is saved.
+    assert window._mic_var.get() == "Headset (not connected)" and "Laptop" in shown()
+    window._beep_var.set(not window._beep_var.get())
+    window._apply()
+    assert (saved[-1]["input_device_key"], saved[-1]["input_device"]) == (headset["key"], 7)
+    # It comes back under another number: same choice, nothing to save.
+    window.set_input_devices([laptop, _mic(9, "Headset")])
+    assert shown() == ["(default)", "Laptop", "Headset"]
+    assert window._mic_var.get() == "Headset" and not window.unsaved
+    assert window._get_new_config()["input_device"] == 7  # Not a reason to restart the engine
+    # The popup lists what is connected when it opens.
+    window._mic_dropdown._open_dropdown_menu()
+    root.update()
+    popup = next(w for w in window._mic_dropdown.winfo_children() if w.winfo_class() == "Toplevel")
+    assert {w.cget("text") for w in all_widgets(popup) if isinstance(w, ctk.CTkButton)} == set(shown())
+    window._mic_dropdown._open_dropdown_menu()  # A second click closes it
+    # A new one can be chosen, and an unsaved choice survives the next change.
+    window.set_input_devices([laptop, _mic(9, "Headset"), _mic(11, "Desk mic")])
+    window._mic_var.set("Desk mic")
+    window.set_input_devices([laptop])
+    assert window._mic_var.get() == "Desk mic (not connected)" and window.unsaved
+    assert "Headset (not connected)" in shown()
+    window._discard()
+    assert window._mic_var.get() == "Headset (not connected)" and not window.unsaved
+    window._win.destroy()
+    window.set_input_devices([laptop])  # Closed: kept for the next time it opens
+
+
 def test_a_name_given_elsewhere_is_not_an_unsaved_change(root):
     window = SettingsWindow(root, {**DEFAULT_CONFIG, "meeting_my_name": "Al"}, [])
     window.show("General")

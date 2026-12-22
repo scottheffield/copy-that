@@ -32,6 +32,23 @@ def test_unplugged_selected_mic_does_not_silently_use_another():
     app.stop()
 
 
+def test_a_mic_connected_a_moment_ago_is_found_by_the_hotkey():
+    app = DictationApp({**DEFAULT_CONFIG, "input_device_key": "WASAPI:Headset", "beep_on_start": False})
+    app._model_ready.set()
+    app.recorder = Mock()
+    listed = [[]]
+
+    def refresh(timeout):
+        assert timeout == 0  # Never waits for something that is using the audio
+        listed[0] = [{"index": 3, "key": "WASAPI:Headset", "name": "Headset"}]
+    with patch.object(app, "list_input_devices", side_effect=lambda: listed[0]), \
+         patch("dictation_runtime.devices.stale", True), patch("dictation_runtime.devices.refresh", refresh):
+        assert app.start_recording()
+    assert app.recorder.input_device == 3
+    app.cancel()
+    app.stop()
+
+
 def test_mic_list_shows_each_device_once_with_full_names():
     devices = [
         {"name": "Microsoft Sound Mapper - Input", "hostapi": 0, "max_input_channels": 2},

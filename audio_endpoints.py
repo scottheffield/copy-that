@@ -8,7 +8,7 @@ Audio API instead. The caller's thread must have COM initialized.
 import ctypes
 from ctypes import POINTER, Structure, c_float, c_int, c_ulong, c_ushort, c_void_p, c_wchar_p
 
-from comtypes import COMMETHOD, GUID, HRESULT, IUnknown, CoCreateInstance, CLSCTX_ALL
+from comtypes import COMMETHOD, COMObject, GUID, HRESULT, IUnknown, CoCreateInstance, CLSCTX_ALL
 
 E_RENDER, E_CAPTURE = 0, 1  # Speakers, microphones
 E_CONSOLE = 0                 # The role Windows' sound settings call the default
@@ -59,6 +59,18 @@ class IMMDeviceCollection(IUnknown):
     ]
 
 
+class IMMNotificationClient(IUnknown):
+    _iid_ = GUID("{7991EEC9-7E89-4D85-8390-6C703CEC60C0}")
+    _methods_ = [
+        COMMETHOD([], HRESULT, "OnDeviceStateChanged", (["in"], c_wchar_p, "id"), (["in"], c_ulong, "state")),
+        COMMETHOD([], HRESULT, "OnDeviceAdded", (["in"], c_wchar_p, "id")),
+        COMMETHOD([], HRESULT, "OnDeviceRemoved", (["in"], c_wchar_p, "id")),
+        COMMETHOD([], HRESULT, "OnDefaultDeviceChanged", (["in"], c_ulong, "flow"), (["in"], c_ulong, "role"),
+                  (["in"], c_wchar_p, "id")),
+        COMMETHOD([], HRESULT, "OnPropertyValueChanged", (["in"], c_wchar_p, "id"), (["in"], PROPERTYKEY, "key")),
+    ]
+
+
 class IMMDeviceEnumerator(IUnknown):
     _iid_ = GUID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
     _methods_ = [
@@ -66,6 +78,12 @@ class IMMDeviceEnumerator(IUnknown):
                   (["out"], POINTER(POINTER(IMMDeviceCollection)), "devices")),
         COMMETHOD([], HRESULT, "GetDefaultAudioEndpoint", (["in"], c_ulong, "flow"), (["in"], c_ulong, "role"),
                   (["out"], POINTER(POINTER(IMMDevice)), "device")),
+        COMMETHOD([], HRESULT, "GetDevice", (["in"], c_wchar_p, "id"),
+                  (["out"], POINTER(POINTER(IMMDevice)), "device")),
+        COMMETHOD([], HRESULT, "RegisterEndpointNotificationCallback",
+                  (["in"], POINTER(IMMNotificationClient), "client")),
+        COMMETHOD([], HRESULT, "UnregisterEndpointNotificationCallback",
+                  (["in"], POINTER(IMMNotificationClient), "client")),
     ]
 
 
@@ -140,6 +158,45 @@ class DefaultMicrophone(DefaultSpeaker):
     """The default input's friendly name, e.g. "Microphone (EMEET OfficeCore M0 Plus)"."""
 
     FLOW = E_CAPTURE
+
+
+class _DeviceEvents(COMObject):
+    """Passes on that a device was connected, disconnected, turned on or turned off."""
+
+    _com_interfaces_ = [IMMNotificationClient]
+
+    def __init__(self, on_change):
+        super().__init__()
+        self._on_change = on_change
+
+    def OnDeviceStateChanged(self, this, id, state):
+        self._on_change()
+        return 0
+
+    def OnDeviceAdded(self, this, id):
+        self._on_change()
+        return 0
+
+    def OnDeviceRemoved(self, this, id):
+        self._on_change()
+        return 0
+
+    # A new default needs no new list, and properties change all the time (volume, battery).
+    def OnDefaultDeviceChanged(self, this, flow, role, id):
+        return 0
+
+    def OnPropertyValueChanged(self, this, id, key):
+        return 0
+
+
+def watch_endpoints(on_change):
+    """Call on_change, on one of Windows' threads, whenever an audio device comes or goes.
+    Returns a function that stops it. The caller's thread must be in the multithreaded apartment."""
+    enumerator = CoCreateInstance(CLSID_MM_DEVICE_ENUMERATOR, IMMDeviceEnumerator, CLSCTX_ALL)
+    events = _DeviceEvents(on_change)
+    client = events.QueryInterface(IMMNotificationClient)
+    enumerator.RegisterEndpointNotificationCallback(client)
+    return lambda: enumerator.UnregisterEndpointNotificationCallback(client)
 
 
 # Programs that carry calls. A browser counts: Google Meet plays from the browser,

@@ -22,6 +22,7 @@ from datetime import datetime
 # Configuration
 # ---------------------------------------------------------------------------
 from app_paths import data_directory
+from audio_devices import devices
 CONFIG_DIR = data_directory()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 MODEL_DIR = CONFIG_DIR / "models"
@@ -816,24 +817,25 @@ def create_model(model_path: Path, device: str, backend: str, **parakeet_options
 # ---------------------------------------------------------------------------
 # Audio recording
 # ---------------------------------------------------------------------------
-_MAPPERS = {}
+_MAPPERS = {}  # By reading of the device list and kind
 
 
 def sound_mapper(kind: str):
     """Index of the MME "Microsoft Sound Mapper - Input/Output" device.
 
-    PortAudio fixes its default devices when it initializes, so a long-running
-    app kept using whatever Windows default existed at launch. The mapper
-    follows the current Windows default instead. None when unavailable.
+    PortAudio fixes its default devices when it reads the device list, so a
+    long-running app kept using an older Windows default. The mapper follows the current Windows default instead. None when unavailable.
     """
-    if kind not in _MAPPERS:
-        try:
-            import sounddevice as sd
-            name = f"Microsoft Sound Mapper - {kind}"
-            _MAPPERS[kind] = next((i for i, d in enumerate(sd.query_devices()) if d["name"] == name), None)
-        except Exception:
-            _MAPPERS[kind] = None
-    return _MAPPERS[kind]
+    with devices.in_use():
+        key = devices.generation, kind
+        if key not in _MAPPERS:
+            try:
+                import sounddevice as sd
+                name = f"Microsoft Sound Mapper - {kind}"
+                _MAPPERS[key] = next((i for i, d in enumerate(sd.query_devices()) if d["name"] == name), None)
+            except Exception:
+                _MAPPERS[key] = None
+        return _MAPPERS[key]
 
 
 def _wasapi_convert(sd, device):
@@ -913,22 +915,24 @@ class AudioRecorder:
                 return  # Zeros while the device wakes are not a dropout
             self._watch_silence(float(abs(indata).max()) > self.SILENT_PEAK, frames, recorded[0])
 
-        device = self.input_device if self.input_device is not None else sound_mapper("Input")
         try:
-            self._stream = sd.InputStream(
-                samplerate=self.sample_rate,
-                channels=self.channels,
-                dtype="float32",
-                blocksize=1024,
-                callback=callback,
-                device=device,
-                extra_settings=_wasapi_convert(sd, device),
-            )
+            with devices.in_use():
+                device = self.input_device if self.input_device is not None else sound_mapper("Input")
+                self._stream = devices.open(
+                    "InputStream",
+                    samplerate=self.sample_rate,
+                    channels=self.channels,
+                    dtype="float32",
+                    blocksize=1024,
+                    callback=callback,
+                    device=device,
+                    extra_settings=_wasapi_convert(sd, device),
+                )
             self._stream.start()
         except Exception:
             self.recording = False
             if self._stream:
-                self._stream.close()
+                devices.close(self._stream)
             self._stream = None
             raise
         log("Recording started...")
@@ -997,7 +1001,7 @@ class AudioRecorder:
             self._frames = []
 
         if stream:
-            self._closing = threading.Thread(target=stream.close, name="mic-close", daemon=True)
+            self._closing = threading.Thread(target=devices.close, args=(stream,), name="mic-close", daemon=True)
             self._closing.start()
 
         if not frames:
@@ -1022,7 +1026,8 @@ class AudioRecorder:
         try:
             if self.input_device is not None:
                 import sounddevice as sd
-                return sd.query_devices(self.input_device)["name"]
+                with devices.in_use():
+                    return sd.query_devices(self.input_device)["name"]
             import comtypes
             from audio_endpoints import DefaultMicrophone
             comtypes.CoInitialize()
@@ -1181,15 +1186,18 @@ class CuePlayer:
                 if self._stream:
                     self._last_used = time.monotonic()
                     return True
+            stream = None
             try:
-                import sounddevice as sd
                 # A larger buffer rides out brief GIL stalls (e.g. the result
                 # balloon render) that crackled cues with the low-latency buffer.
-                stream = sd.OutputStream(samplerate=self.SAMPLE_RATE, channels=1, dtype="float32",
-                                         latency="high", callback=self._fill,
-                                         device=sound_mapper("Output"))
+                with devices.in_use():
+                    stream = devices.open("OutputStream", samplerate=self.SAMPLE_RATE, channels=1,
+                                          dtype="float32", latency="high", callback=self._fill,
+                                          device=sound_mapper("Output"))
                 stream.start()
             except Exception:
+                if stream is not None:
+                    self._close_stream(stream)
                 return False
             with self._lock:
                 self._stream = stream
@@ -1265,12 +1273,16 @@ class CuePlayer:
     def _close_stream(stream):
         try:
             stream.stop()
-            stream.close()
+        except Exception:
+            pass
+        try:
+            devices.close(stream)
         except Exception:
             pass
 
 
 _cues = CuePlayer()
+devices.log = log
 
 
 def prepare_cues():

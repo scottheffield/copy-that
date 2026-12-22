@@ -167,6 +167,10 @@ class GUIApp:
         # Start tray
         self._tray.start()
 
+        # A headset connected from now on shows up without a restart
+        from audio_devices import devices
+        devices.watch(lambda: self._events.put(("action", self._mics_changed)))
+
         # Run mainloop on main thread
         self._root.mainloop()
 
@@ -544,6 +548,11 @@ class GUIApp:
         import startup
         return startup.enabled, startup.set_enabled if getattr(sys, "frozen", False) else None
 
+    def _mics_changed(self):
+        """A mic was connected or disconnected: an open Settings page shows it."""
+        if self._settings_win:
+            self._settings_win.set_input_devices(DictationApp.list_input_devices())
+
     def _show_settings(self):
         self._show_main("Settings")  # The last settings tab used
 
@@ -633,7 +642,8 @@ class GUIApp:
             self._overlay.show_notice(text, "Meeting", seconds=3.0)
 
     def _meeting_mic(self):
-        """The microphone dictation uses, so both record the same device."""
+        """The microphone dictation uses, so both record the same device. Asked when the
+        recording opens it: device numbers change when one is connected."""
         key = self._config.get("input_device_key")
         if not key:
             return None
@@ -656,7 +666,7 @@ class GUIApp:
         def create(root):
             return MeetingSession(
                 root, lambda: self._engine.speech_model, lambda: self._engine.active,
-                mic_device=self._meeting_mic(), language=self._config.get("language", "en"), log=log,
+                mic_device=self._meeting_mic, language=self._config.get("language", "en"), log=log,
                 on_done=lambda folder, ok: self._events.put(("action", lambda: self._meeting_done(folder, ok))),
                 dictating=self._dictation_left_out, final_model=self._meeting_whisper)
 
@@ -1250,6 +1260,8 @@ class GUIApp:
             self._meeting.abandon()  # Audio is kept; the next launch writes the transcript.
         self._theme_controller.close()
         self._engine.stop()
+        from audio_devices import devices
+        devices.stop()
         self._tray.stop()
         self._root.after(0, self._root.destroy)
 
