@@ -178,7 +178,9 @@ class DictationRuntime:
                 self._set_state(self.state, {"mic_silent": False})
         if self.config.get("beep_on_start", True):
             from dictation_engine import chime_start, release_cues
-            chime_start(reopen=slow)
+            # Through the output opened at the hotkey, even after a slow wake: a Bluetooth headset
+            # drops the first moments of a newly opened one, which is the whole cue.
+            chime_start()
             if not self.is_recording:
                 release_cues()  # The take ended meanwhile; don't hold the output awake.
         if delivering is not None:

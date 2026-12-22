@@ -1213,23 +1213,6 @@ class CuePlayer:
             self._held = True
         return self.open()
 
-    def discard_stream(self):
-        """Drop the open output so the next cue opens a new one.
-
-        When one device is both mic and speaker, waking the mic can leave an output
-        opened beforehand accepting audio that is never heard.
-        """
-        with self._open_lock:  # Includes a stream that is still opening.
-            with self._lock:
-                stream, self._stream = self._stream, None
-                self._pending.clear()
-        if stream:
-            try:
-                stream.abort()  # Silence it now; closing can be slow.
-            except Exception:
-                pass
-            threading.Thread(target=self._close_stream, args=(stream,), daemon=True).start()
-
     def release(self):
         with self._lock:
             self._held = False
@@ -1307,10 +1290,8 @@ def _play_wav(wav: bytes):
         pass
 
 
-def chime_start(reopen=False):
-    """Subtle single pluck once the mic is delivering audio; reopen after a slow mic wake."""
-    if reopen:
-        _cues.discard_stream()
+def chime_start():
+    """Subtle single pluck once the mic is delivering audio."""
     _cues.hold()
     _cues.play(_pluck_samples(440.0), _generate_pluck(440.0))
 
