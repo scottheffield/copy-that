@@ -104,7 +104,13 @@ def _make_wide_dropdown(om, values, on_select):
 
 # Settings tabs; the keys differ from their labels where a page shares the name.
 SETTINGS_TABS = {"General": "General", "Speech": "Models", "Meeting settings": "Meetings", "Advanced": "Advanced"}
-APPLY_PAGES = tuple(SETTINGS_TABS) + ("Dictionary",)  # Pages that edit settings show Apply
+SAVE_PAGES = tuple(SETTINGS_TABS) + ("Dictionary",)  # Save and Cancel show here, while there are unsaved changes
+# Every control Save writes, by its variable. The Dictionary box, which has none, is handled beside them.
+FORM_VARS = ("_name_var", "_theme_var", "_highlight_var", "_lang_var", "_model_radio_var", "_cleanup_var",
+             "_cleanup_path_var", "_cleanup_when_var", "_screen_var", "_mic_var", "_font_size_var", "_bubble_var",
+             "_priority_var", "_beep_var", "_media_var", "_enter_var", "_space_var", "_balloon_var", "_startup_var",
+             "_stats_var", "_skip_dictation_var", "_speakers_var", "_compress_var", "_literal_var", "_commands_var",
+             "_log_var")
 NAV_PAGES = ("Home", "Meetings", "Dictation", "Dictionary")
 PAGES = NAV_PAGES + tuple(SETTINGS_TABS)
 FIRST_PAGE = "Home"  # A plain open always lands here
@@ -112,17 +118,17 @@ RENAMED_PAGES = {"History": "Dictation"}  # Saved by 0.3.x builds
 
 
 class SettingsWindow:
-    """The main window. Dictation and Meetings sit above the settings pages; Apply shows only on settings pages."""
+    """The main window. Dictation and Meetings sit above the settings pages. Closing it leaves CopyThat running."""
 
     def __init__(self, root: ctk.CTk, config: dict, input_devices: list[dict],
                  on_apply=None, models=None, history=None, on_page_change=None, meetings=None, stats=None,
-                 startup=None):
+                 startup=None, on_close=None):
         """
         Args:
             root: Parent CTk window.
             config: Current config dict (will be copied, not mutated directly).
             input_devices: List of dicts with 'index' and 'name' keys.
-            on_apply: Callback(new_config) called when user clicks Apply.
+            on_apply: Callback(new_config) called when user clicks Save; returns False if refused.
             models: Provides model_state, download_model, cancel_download and
                 remove_model(kind, key). Without it, cards only show what is installed.
             history: Callable returning this session's takes for the Dictation page.
@@ -131,7 +137,11 @@ class SettingsWindow:
             on_page_change: Callback(page_name) so the app can reopen at the last page.
             startup: (enabled, set_enabled) for Start with Windows. set_enabled is None
                 where it can't change, such as a dev build; without it, no checkbox.
+            on_close: Called after the user closes the window.
         """
+        self._on_close = on_close
+        self._saved_form = None   # What the settings controls held when last saved
+        self._close_prompt = None  # The open "Save your changes?" dialog
         self._startup = startup
         self._root = root
         self._config = dict(config)
@@ -262,20 +272,19 @@ class SettingsWindow:
         bottom = ctk.CTkFrame(container, fg_color=_CONTENT_BG)
         bottom.pack(side="bottom", fill="x")
 
-        # One row: the status on the left, Apply and Close on the right on settings pages.
-        # Other pages have no buttons; the window's own close button closes it.
+        # One row: the status on the left; Cancel and Save on the right, only while there are
+        # unsaved changes (_show_buttons). The window's own close button closes it.
         btn_frame = ctk.CTkFrame(bottom, fg_color="transparent")
         btn_frame.pack(padx=20, pady=(6, 8), fill="x")
         self._apply_btn = ctk.CTkButton(
-            btn_frame, text="Apply changes", command=self._apply, width=100,
+            btn_frame, text="Save", command=self._apply, width=100,
             fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT,
         )
-        self._close_btn = ctk.CTkButton(
-            btn_frame, text="Close", command=self._close, width=100,
+        self._cancel_btn = ctk.CTkButton(
+            btn_frame, text="Cancel", command=self._discard, width=100,
             fg_color=_BTN_SEC_BG, hover_color=theme.SELECTED,
             text_color=_BTN_SEC_TEXT, border_color=_CARD_BORDER, border_width=1,
         )
-        self._close_btn.pack(side="right")
         self._status_label = ctk.CTkLabel(
             btn_frame, text="", font=ctk.CTkFont(size=12), height=28, anchor="w",
             text_color=_DESC_TEXT, fg_color="transparent",
@@ -697,7 +706,59 @@ class SettingsWindow:
         _make_wide_dropdown(self._priority_dropdown, list(self._priority_choices), None)
         _make_wide_dropdown(self._bubble_dropdown, list(self._bubble_choices), None)
 
+        self._saved_form = self._form()
+        for name in FORM_VARS:
+            if getattr(self, name) is not None:
+                getattr(self, name).trace_add("write", lambda *_: self._show_buttons())
+        self._dictionary_box.edit_modified(False)
+        self._dictionary_box.bind("<<Modified>>", self._dictionary_edited)
         self._select_page(requested or FIRST_PAGE)
+
+    # -- Unsaved changes ------------------------------------------------------
+
+    def _form(self):
+        """What every settings control holds now."""
+        form = {name: getattr(self, name).get() for name in FORM_VARS if getattr(self, name) is not None}
+        form["dictionary"] = self._dictionary_box.get("1.0", "end-1c")
+        return form
+
+    @property
+    def unsaved(self) -> bool:
+        return self.is_open and self._saved_form is not None and self._form() != self._saved_form
+
+    def _dictionary_edited(self, _event=None):
+        if self._dictionary_box.edit_modified():
+            self._dictionary_box.edit_modified(False)  # Or Tk reports only the first edit
+            self._show_buttons()
+
+    def _show_buttons(self):
+        """Save and Cancel, only on pages that edit settings and only with something to save."""
+        if not self.is_open:
+            return
+        show = self._page in SAVE_PAGES and self.unsaved
+        if show == bool(self._apply_btn.winfo_manager()):
+            return
+        if show:
+            self._apply_btn.pack(side="right", padx=(8, 0), before=self._status_label)
+            self._cancel_btn.pack(side="right", before=self._status_label)
+        else:
+            self._apply_btn.pack_forget()
+            self._cancel_btn.pack_forget()
+
+    def _discard(self):
+        """Cancel: put every control back to what was last saved; the window stays open."""
+        saved = self._saved_form
+        self._lang_var.set(saved["_lang_var"])
+        self._build_model_list()  # Lists the language's models, so before the model choice
+        for name in FORM_VARS:
+            if name in saved:
+                getattr(self, name).set(saved[name])
+        self._on_cleanup_change()
+        self._paint_swatches()
+        self._dictionary_box.delete("1.0", "end")
+        self._dictionary_box.insert("1.0", saved["dictionary"])
+        self.update_status("")
+        self._show_buttons()
 
     def _nav_button(self, parent, name):
         """A sidebar entry with its icon. Settings opens the last tab used.
@@ -782,12 +843,6 @@ class SettingsWindow:
             self._meetings_page.render()
         elif name == "Home":
             self._home.render()
-        if name in APPLY_PAGES:
-            self._close_btn.pack(side="right", before=self._status_label)
-            self._apply_btn.pack(side="right", padx=(8, 0), before=self._close_btn)
-        else:
-            self._apply_btn.pack_forget()
-            self._close_btn.pack_forget()
         if name in SETTINGS_TABS:
             self._settings_tab = name
             self._settings_frame.pack(fill="both", expand=True)
@@ -797,12 +852,41 @@ class SettingsWindow:
             self._config["main_window_page"] = name
             if self._on_page_change:
                 self._on_page_change(name)
+        self._show_buttons()
         self._paint_tabs()
 
     def _close(self, win=None):
-        """Close the window (win, from its own close button, else the current one)."""
+        """Close the window (win, from its own close button, else the current one),
+        after asking about any unsaved changes."""
         win = win or self._win
         if win is None:
+            return
+        if win is self._win and self.unsaved:
+            self._ask_to_save()
+            return
+        self._close_now(win)
+
+    def _ask_to_save(self):
+        from ui.dialogs import confirm
+        if self._close_prompt is not None and self._close_prompt.winfo_exists():
+            self._close_prompt.lift()
+            self._close_prompt.focus_force()
+            return
+
+        def save():
+            if self._page not in SAVE_PAGES:
+                self._select_page("Settings")  # Where Save and Cancel are, if this is refused
+            self._apply()
+            if self.is_open and not self.unsaved:
+                self._close_now(self._win)
+
+        # Closing the question itself goes back to the window with the changes still there.
+        self._close_prompt = confirm(self._root, "Save your changes?",
+                                     "You changed settings or the dictionary and haven't saved.",
+                                     "Save", "Discard", save, on_cancel=lambda: self._close_now(self._win))
+
+    def _close_now(self, win):
+        if win is None or not win.winfo_exists():
             return
         try:
             if win is self._win:
@@ -814,6 +898,8 @@ class SettingsWindow:
         finally:
             if win.winfo_exists():
                 win.destroy()
+        if self._on_close:
+            self._on_close()
 
     def refresh_meetings(self):
         """Redraw the Meetings page if it is showing, e.g. when a transcript finishes."""
@@ -905,12 +991,15 @@ class SettingsWindow:
     def config_changed(self, key, value):
         """The app changed a setting outside this window (a meeting rename gave "Me" a name, or
         the meetings folder moved). Keep this window's copy and any field showing it in step,
-        so Apply doesn't put the old value back. An edit typed into the field is left alone."""
+        so Save doesn't put the old value back. An edit typed into the field is left alone."""
         old = self._config.get(key)
         self._config[key] = value
         if key == "meeting_my_name" and self.is_open and getattr(self, "_name_var", None) is not None:
+            if self._saved_form is not None:
+                self._saved_form["_name_var"] = value  # Saved already, so not an unsaved change
             if " ".join(self._name_var.get().split()) == (old or ""):
                 self._name_var.set(value)
+            self._show_buttons()
 
     def update_status(self, text: str, color: str = "gray60"):
         """Update the status label (called from app.py on state changes)."""
@@ -919,7 +1008,7 @@ class SettingsWindow:
                 "#30D158": theme.SUCCESS, "gray60": theme.MUTED}.get(color, color))
 
     def set_apply_enabled(self, enabled: bool):
-        """Enable/disable the Apply button during model loading."""
+        """Enable/disable the Save button during model loading."""
         if self._apply_btn and self._win and self._win.winfo_exists():
             self._apply_btn.configure(state="normal" if enabled else "disabled")
 
@@ -1036,7 +1125,7 @@ class SettingsWindow:
         return True
 
     def _apply(self):
-        """Apply settings without closing the window."""
+        """Save: apply the settings without closing the window."""
         try:
             new_config = self._get_new_config()
         except ValueError as error:
@@ -1044,5 +1133,11 @@ class SettingsWindow:
             return
         if not self._apply_startup():
             return
-        if self._on_apply:
-            self._on_apply(new_config)
+        if self._startup_var is not None:
+            self._saved_form["_startup_var"] = self._startup_var.get()  # Windows has it, even if the rest is refused
+        form = self._form()
+        if self._on_apply and self._on_apply(new_config) is False:
+            self._show_buttons()
+            return
+        self._saved_form = form
+        self._show_buttons()
