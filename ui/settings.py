@@ -122,7 +122,7 @@ class SettingsWindow:
 
     def __init__(self, root: ctk.CTk, config: dict, input_devices: list[dict],
                  on_apply=None, models=None, history=None, on_page_change=None, meetings=None, stats=None,
-                 startup=None, on_close=None):
+                 startup=None, on_close=None, on_quit=None):
         """
         Args:
             root: Parent CTk window.
@@ -138,7 +138,10 @@ class SettingsWindow:
             startup: (enabled, set_enabled) for Start with Windows. set_enabled is None
                 where it can't change, such as a dev build; without it, no checkbox.
             on_close: Called after the user closes the window.
+            on_quit: Quits CopyThat, asking first where needed; without it, no Quit button.
         """
+        self._on_quit = on_quit
+        self._after_save = None  # What the open question goes on to do
         self._on_close = on_close
         self._saved_form = None   # What the settings controls held when last saved
         self._close_prompt = None  # The open "Save your changes?" dialog
@@ -652,6 +655,15 @@ class SettingsWindow:
         ctk.CTkButton(scroll, text="Reset stats\u2026", width=0, height=30, command=self._reset_stats,
             fg_color=_BTN_SEC_BG, hover_color=theme.SELECTED, text_color=_BTN_SEC_TEXT,
             border_color=_CARD_BORDER, border_width=1).pack(padx=20, pady=(0, 18), anchor="w")
+        if self._on_quit:
+            ctk.CTkLabel(scroll, text="Quit", text_color=theme.TEXT,
+                font=ctk.CTkFont(size=13, weight="bold")).pack(padx=20, pady=(4, 0), anchor="w")
+            ctk.CTkLabel(scroll, text="Closing this window leaves CopyThat on, so the hotkey works in any app. "
+                         "Quitting turns it off.", text_color=theme.MUTED, wraplength=460,
+                         justify="left").pack(padx=20, pady=(0, 4), anchor="w")
+            ctk.CTkButton(scroll, text="Quit CopyThat", width=0, height=30, command=self._on_quit,
+                fg_color=_BTN_SEC_BG, hover_color=theme.SELECTED, text_color=_BTN_SEC_TEXT,
+                border_color=_CARD_BORDER, border_width=1).pack(padx=20, pady=(0, 18), anchor="w")
 
         meeting_frame = ctk.CTkFrame(self._pages["Meeting settings"], fg_color="transparent")
         meeting_frame.pack(padx=20, pady=(10, 10), fill="x")
@@ -862,12 +874,14 @@ class SettingsWindow:
         if win is None:
             return
         if win is self._win and self.unsaved:
-            self._ask_to_save()
+            self.ask_to_save()
             return
         self._close_now(win)
 
-    def _ask_to_save(self):
+    def ask_to_save(self, then=None):
+        """Ask about unsaved changes, then close the window, or call then instead (quitting)."""
         from ui.dialogs import confirm
+        self._after_save = then or (lambda: self._close_now(self._win))
         if self._close_prompt is not None and self._close_prompt.winfo_exists():
             self._close_prompt.lift()
             self._close_prompt.focus_force()
@@ -878,12 +892,12 @@ class SettingsWindow:
                 self._select_page("Settings")  # Where Save and Cancel are, if this is refused
             self._apply()
             if self.is_open and not self.unsaved:
-                self._close_now(self._win)
+                self._after_save()
 
         # Closing the question itself goes back to the window with the changes still there.
         self._close_prompt = confirm(self._root, "Save your changes?",
                                      "You changed settings or the dictionary and haven't saved.",
-                                     "Save", "Discard", save, on_cancel=lambda: self._close_now(self._win))
+                                     "Save", "Discard", save, on_cancel=lambda: self._after_save())
 
     def _close_now(self, win):
         if win is None or not win.winfo_exists():

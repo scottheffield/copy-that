@@ -1447,6 +1447,14 @@ def test_closing_with_unsaved_changes_asks_first(root, monkeypatch):
     window._close()
     asked[-1][3]()
     assert len(saved) == 1 and not window.is_open
+    # Quitting asks the same question, then goes on to quit instead of closing.
+    window, quits = opened(), []
+    window._space_var.set(not window._space_var.get())
+    window.ask_to_save(then=lambda: quits.append(1))
+    asked[-1][3]()
+    assert quits == [1] and window.is_open
+    window._discard()
+    window._close()
     # A refused save keeps the window open, on a page with the buttons.
     window = opened(lambda _config: False)
     window._space_var.set(not window._space_var.get())
@@ -1462,4 +1470,15 @@ def test_a_name_given_elsewhere_is_not_an_unsaved_change(root):
     window.show("General")
     window.config_changed("meeting_my_name", "Alex")
     assert not window.unsaved
+    window._win.destroy()
+
+
+def test_settings_can_quit_the_app(root):
+    quits = []
+    window = SettingsWindow(root, dict(DEFAULT_CONFIG), [], on_quit=lambda: quits.append(1))
+    window.show("General")
+    button = next(w for w in all_widgets(window._pages["General"])
+                  if isinstance(w, ctk.CTkButton) and w.cget("text") == "Quit CopyThat")
+    button.invoke()
+    assert quits == [1]
     window._win.destroy()

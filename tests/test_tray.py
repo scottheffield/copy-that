@@ -95,7 +95,7 @@ def test_quit_asks_only_while_a_meeting_records(monkeypatch):
     import app as app_module
     import ui.dialogs
     gui = app_module.GUIApp.__new__(app_module.GUIApp)
-    gui._root, gui._quit_prompt = None, None
+    gui._root, gui._quit_prompt, gui._settings_win = None, None, None
     quits, asked, recording = [], [], [False]
     gui._quit = lambda: quits.append(1)
     gui._meeting_recording = lambda: recording[0]
@@ -107,3 +107,35 @@ def test_quit_asks_only_while_a_meeting_records(monkeypatch):
     assert quits == [1] and asked[0][:2] == ("Stop and quit", "Keep recording")
     asked[0][2]()
     assert quits == [1, 1]
+
+
+def test_quit_asks_about_unsaved_settings_before_the_meeting():
+    import app as app_module
+    from types import SimpleNamespace
+    gui = app_module.GUIApp.__new__(app_module.GUIApp)
+    steps, nexts = [], []
+    gui._settings_win = SimpleNamespace(unsaved=True, show=lambda: steps.append("show"),
+                                        ask_to_save=lambda then: (steps.append("ask"), nexts.append(then)))
+    gui._meeting_recording = lambda: False
+    gui._quit = lambda: steps.append("quit")
+    gui.quit_app()
+    assert steps == ["show", "ask"]
+    nexts[0]()
+    assert steps == ["show", "ask", "quit"]
+
+
+def test_closing_the_window_says_copythat_stays_on_three_times():
+    import app as app_module
+    from types import SimpleNamespace
+    gui = app_module.GUIApp.__new__(app_module.GUIApp)
+    notes = []
+    gui._config, gui._closing = {}, False
+    gui._engine = SimpleNamespace(active=True, state=app_module.AppState.READY)
+    gui._overlay = SimpleNamespace(show_notice=lambda text, label, seconds: notes.append(text))
+    gui._save_quietly = lambda: None
+    gui._main_closed()
+    assert notes == []  # The bubble belongs to the take; this close doesn't count
+    gui._engine.active = False
+    for _ in range(5):
+        gui._main_closed()
+    assert len(notes) == 3 and "still on" in notes[0]

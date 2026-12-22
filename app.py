@@ -517,16 +517,21 @@ class GUIApp:
             self._root, self._config, devices, on_apply=self._on_settings_apply, models=self,
             history=lambda: self._engine.history, on_page_change=self._on_page_change, meetings=self,
             stats=self._stats, startup=self._startup_provider(), on_close=self._main_closed,
+            on_quit=self._ask_to_quit,
         )
         self._root.after(0, lambda: self._settings_win.show(page))
 
+    TRAY_NOTES = 3  # One short note is easy to miss
+
     def _main_closed(self):
-        """Say once that closing the window doesn't quit CopyThat."""
-        if (self._config.get("tray_note_seen") or self._closing or self._engine.active
+        """Say, the first few times, that closing the window doesn't quit CopyThat."""
+        shown = self._config.get("tray_notes_shown", 0)
+        if (shown >= self.TRAY_NOTES or self._closing or self._engine.active
                 or self._engine.state == AppState.LOADING):
             return  # While the pill is busy, the next close says it instead.
-        self._overlay.show_notice("CopyThat is still running in the tray", "Closed", seconds=4.0)
-        self._config["tray_note_seen"] = True
+        self._overlay.show_notice("CopyThat is still on. Hold Ctrl+Win to dictate. To quit, right-click "
+                                  "its icon by the clock.", "Still on", seconds=7.0)
+        self._config["tray_notes_shown"] = shown + 1
         self._save_quietly()
 
     @staticmethod
@@ -1209,8 +1214,19 @@ class GUIApp:
 
     # -- Quit --------------------------------------------------------------
 
+    def quit_app(self):
+        """The tray panel's Quit CopyThat."""
+        self._ask_to_quit()
+
     def _ask_to_quit(self):
-        """Quit from the tray menu; a meeting that is still recording is only stopped on purpose."""
+        """Quit, after asking about unsaved settings and a meeting that is still recording."""
+        if self._settings_win and self._settings_win.unsaved:
+            self._settings_win.show()
+            self._settings_win.ask_to_save(then=self._quit_unless_recording)
+            return
+        self._quit_unless_recording()
+
+    def _quit_unless_recording(self):
         if not self._meeting_recording():
             self._quit()
             return
