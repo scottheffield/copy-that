@@ -416,6 +416,9 @@ class GUIApp:
         if "pasting" in data:
             self._overlay.clear_balloon()
             return
+        if "mic_waking" in data:
+            self._overlay.set_mic_waking(data["mic_waking"])
+            return
         if "mic_silent" in data:
             self._overlay.set_mic_silent(data["mic_silent"])
             return

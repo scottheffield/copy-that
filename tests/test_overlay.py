@@ -187,3 +187,16 @@ def test_silent_mic_warning_shows_during_a_take_and_clears(overlay):
     overlay.set_mic_silent(True)
     overlay.show_recording()  # The next take starts without it
     assert overlay.MIC_SILENT_HINT not in [line[0] for line in overlay._text_lines()]
+
+
+def test_waking_mic_replaces_listening_until_audio_arrives(overlay):
+    overlay.show_recording()
+    overlay.set_field(True, None)
+    lines = lambda: [line[0] for line in overlay._text_lines()]
+    overlay.set_mic_waking(True)
+    assert overlay.MIC_WAKING_HINT in lines() and "Listening…" not in lines()
+    overlay.set_mic_waking(False)
+    assert overlay.MIC_WAKING_HINT not in lines()
+    overlay.set_mic_waking(True)
+    overlay.show_recording()  # The next take starts without it
+    assert overlay.MIC_WAKING_HINT not in lines()

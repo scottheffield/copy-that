@@ -417,3 +417,79 @@ class TestSilentMic:
         app._mic_silence(False)
         assert received[-1] == {"mic_silent": False} and take.mic_silent_at == 19.1
         app._takes._recording = None
+
+
+class TestStartCue:
+    """The cue means "you are being recorded", whatever kind of microphone it is."""
+
+    def _take(self, **config):
+        app = DictationApp({**DEFAULT_CONFIG, "vad_enabled": False, "pause_media": False,
+                            "start_cue_wait_seconds": 0.1, **config})
+        app.recorder.device_name = lambda: "Test mic"
+        app._takes._recording = object()
+        events, cues = [], []
+        app.add_callback(lambda state, data: events.append(data))
+        patches = [patch("dictation_engine.chime_start", lambda reopen=False: cues.append(reopen)),
+                   patch("dictation_engine.chime_stop", lambda: None),
+                   patch("dictation_engine.release_cues", lambda: None)]
+        for p in patches:
+            p.start()
+        self._patches = patches
+        return app, events, cues
+
+    def teardown_method(self):
+        for p in self._patches:
+            p.stop()
+
+    def _end(self, app):
+        app._takes._recording = None
+        app._cue_transition(False)
+
+    def test_a_mic_with_sound_cues_at_once(self):
+        app, events, cues = self._take(start_cue_wait_seconds=5)
+        app.recorder.delivering.set()
+        app.recorder.live.set()
+        app._cue_transition(True)
+        time.sleep(0.2)
+        assert cues == [False] and events == []
+        self._end(app)
+
+    def test_a_mic_that_sends_zeros_until_you_speak_still_cues(self):
+        app, events, cues = self._take()
+        app.recorder.delivering.set()
+        app._cue_transition(True)
+        time.sleep(0.4)
+        assert cues == [False] and events == []
+        self._end(app)
+
+    def test_a_mic_that_sends_nothing_cues_only_once_it_wakes(self):
+        app, events, cues = self._take(mic_wake_warning_seconds=0.3)
+        app._cue_transition(True)
+        time.sleep(0.7)
+        assert cues == [] and events == [{"mic_waking": True}, {"mic_silent": True}]
+        app.recorder.delivering.set()
+        app.recorder.live.set()
+        time.sleep(0.3)
+        assert cues == [True]
+        assert events[2:] == [{"mic_waking": False}, {"mic_silent": False}]
+        self._end(app)
+
+    def test_a_take_that_ends_before_the_mic_wakes_never_cues_the_next_one(self):
+        app, events, cues = self._take()
+        app._cue_transition(True)
+        time.sleep(0.15)
+        self._end(app)
+        app._takes._recording = object()
+        app._cue_transition(True)
+        app.recorder.delivering.set()
+        app.recorder.live.set()
+        time.sleep(0.4)
+        assert len(cues) == 1
+        self._end(app)
+
+    def test_the_bubble_reports_a_waking_mic_with_cues_off(self):
+        app, events, cues = self._take(beep_on_start=False)
+        app._cue_transition(True)
+        time.sleep(0.25)
+        assert events == [{"mic_waking": True}] and cues == []
+        self._end(app)

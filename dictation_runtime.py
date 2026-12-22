@@ -40,6 +40,7 @@ class DictationRuntime:
         self._gesture_epoch = 0
         self._cleanup = Cleanup(config)
         self._last_recording = False
+        self._cue_epoch = 0  # One per recording start or stop, so a late wait can't cue the next take
         self._chime_lock = threading.Lock()
         self._recorder = recorder_factory(sample_rate=config["sample_rate"],
             max_record_seconds=config.get("max_record_seconds"), input_device=config.get("input_device"))
@@ -130,24 +131,60 @@ class DictationRuntime:
         with self._chime_lock:
             changed = recording != self._last_recording
             self._last_recording = recording
+            if changed:
+                self._cue_epoch += 1
+            epoch = self._cue_epoch
         if not changed:
             return
         self._pause_media(recording)
-        if not self.config.get("beep_on_start", True):
-            return
-        from dictation_engine import chime_start, chime_stop
         if recording:
-            live = getattr(self._recorder, "live", None)
-            def cue_when_heard():
-                # The cue means "you are being heard": wait for real audio, not
-                # just an open stream, but never longer than a short fallback.
-                if live is not None:
-                    heard = live.wait(self.config.get("start_cue_wait_seconds", 0.4))
-                    self.log("Mic delivering audio" if heard else "Mic still silent; start cue anyway")
-                chime_start()
-            threading.Thread(target=cue_when_heard, name="start-cue", daemon=True).start()
-        else:
+            threading.Thread(target=self._announce_mic, args=(epoch,), name="start-cue", daemon=True).start()
+        elif self.config.get("beep_on_start", True):
+            from dictation_engine import chime_stop
             chime_stop()  # Non-blocking; plays through the already-awake output.
+
+    def _announce_mic(self, epoch):
+        """Cue once the mic is recording; until then the bubble says it is waking.
+
+        The test is whether audio blocks arrive, not whether they contain sound: some
+        mics send zeros until you speak, and waiting for sound would leave them and
+        the user waiting for each other. They get the cue after a short grace.
+        """
+        def current():
+            return epoch == self._cue_epoch and self.is_recording and not self._stopped.is_set()
+
+        recorder = self._recorder
+        began, slow, warned = time.monotonic(), False, False
+        delivering = getattr(recorder, "delivering", None)
+        if delivering is not None:
+            grace = self.config.get("start_cue_wait_seconds", 0.4)
+            slow = not delivering.wait(grace)
+            if slow and current():
+                self._set_state(self.state, {"mic_waking": True})
+            while not delivering.wait(0.1):
+                if not current():
+                    return
+                if not warned and time.monotonic() - began >= self.config.get("mic_wake_warning_seconds", 3.0):
+                    warned = True
+                    self.log("Mic has sent nothing yet; still waiting")
+                    self._set_state(self.state, {"mic_silent": True})
+            woke = time.monotonic() - began
+            heard = recorder.live.wait(grace)
+            if not current():
+                return
+            if slow:
+                self._set_state(self.state, {"mic_waking": False})
+            if warned:
+                self._set_state(self.state, {"mic_silent": False})
+        if self.config.get("beep_on_start", True):
+            from dictation_engine import chime_start, release_cues
+            chime_start(reopen=slow)
+            if not self.is_recording:
+                release_cues()  # The take ended meanwhile; don't hold the output awake.
+        if delivering is not None:
+            self.log(f"Mic ready {woke:.2f}s after recording started"
+                     f"{'' if heard else ', silent so far'}; "
+                     f"cue step done at {time.monotonic() - began:.2f}s ({recorder.device_name() or 'unknown microphone'})")
 
     def _pause_media(self, recording):
         """Pause what is playing while the mic is open; resume only that."""
