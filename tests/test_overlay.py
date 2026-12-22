@@ -200,3 +200,22 @@ def test_waking_mic_replaces_listening_until_audio_arrives(overlay):
     overlay.set_mic_waking(True)
     overlay.show_recording()  # The next take starts without it
     assert overlay.MIC_WAKING_HINT not in lines()
+
+
+@pytest.mark.parametrize("area, right, bottom", [
+    ((0, 0, 1920, 1160), True, True),    # Taskbar at the bottom
+    ((0, 40, 1920, 1200), True, False),  # At the top
+    ((60, 0, 1920, 1200), False, True),  # At the left
+])
+def test_a_notice_by_the_tray_sits_at_the_clock_and_leaves_the_pill_alone(overlay, area, right, bottom):
+    with patch("ui.overlay._work_area", return_value=area):
+        overlay.show_notice("CopyThat is still on.", "Still on", seconds=5, by_tray=True)
+        x, y, w, h = overlay.placed[-1]
+    gap = overlay.TRAY_GAP
+    assert x == (area[2] - w - gap if right else area[0] + gap)
+    assert y == (area[3] - h - gap if bottom else area[1] + gap)
+    overlay._on_drag_start(Click((200, 30, 200, 30)))
+    overlay._on_drag_move(Click((260, 60, 260, 60)))
+    assert overlay._pos_x is None  # Dragging it doesn't move the pill's own spot
+    overlay.show_notice("Hold Ctrl+Win to dictate", "Ready", seconds=5)
+    assert overlay.placed[-1][1] == overlay._pos_y

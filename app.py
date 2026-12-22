@@ -12,6 +12,7 @@ import argparse
 import queue
 import threading
 import time
+from datetime import date
 import customtkinter as ctk
 
 from pathlib import Path
@@ -516,9 +517,25 @@ class GUIApp:
         self._settings_win = SettingsWindow(
             self._root, self._config, devices, on_apply=self._on_settings_apply, models=self,
             history=lambda: self._engine.history, on_page_change=self._on_page_change, meetings=self,
-            stats=self._stats, startup=self._startup_provider(),
+            stats=self._stats, startup=self._startup_provider(), on_close=self._main_closed,
+            on_quit=self._ask_to_quit,
         )
         self._root.after(0, lambda: self._settings_win.show(page))
+
+    TRAY_NOTE_DAYS = 3  # One short note is easy to miss
+
+    def _main_closed(self):
+        """Say, on the first few days it happens, that closing the window doesn't quit CopyThat."""
+        today, days = date.today().isoformat(), self._config.get("tray_note_days", [])
+        new_day = today not in days
+        if ((new_day and len(days) >= self.TRAY_NOTE_DAYS) or self._closing or self._engine.active
+                or self._engine.state == AppState.LOADING):
+            return  # While the pill is busy, the next close says it instead.
+        self._overlay.show_notice("CopyThat is still on. Hold Ctrl+Win to dictate. To quit, right-click "
+                                  "its icon by the clock.", "Still on", seconds=7.0, by_tray=True)
+        if new_day:
+            self._config["tray_note_days"] = [*days, today]
+            self._save_quietly()
 
     @staticmethod
     def _startup_provider():
@@ -543,27 +560,28 @@ class GUIApp:
             log(f"Couldn't save the last page: {error}")
 
     def _on_settings_apply(self, new_config: dict):
+        """Save the settings; False when they were refused, with the reason in the window."""
         try:
             validate_settings(new_config)
         except ValueError as error:
             self._settings_status(str(error), "#FF453A")
-            return
+            return False
         if self._engine.active or self._engine.state == AppState.LOADING:
-            self._settings_status("Finish pending takes before applying settings.", "#FF9F0A")
-            return
+            self._settings_status("Finish pending takes before saving settings.", "#FF9F0A")
+            return False
         meeting = getattr(self, "_meeting", None)
         if meeting and not meeting.finished.is_set():
             self._settings_status("Stop the meeting recording and let its transcript finish first.", "#FF9F0A")
-            return
+            return False
         model_changed = new_config["model_size"] != self._config["model_size"]
         if model_changed and not is_model_downloaded(new_config["model_size"]):
             self._settings_status("Download this speech model first.", "#FF9F0A")
-            return
+            return False
         if new_config.get("cleanup_enabled"):
             from pathlib import Path
             if not (Path(new_config["cleanup_model_path"]) / "model-manifest.json").is_file():
                 self._settings_status("The polish model isn't downloaded. Download it or choose Off.", "#FF9F0A")
-                return
+                return False
         device_changed = new_config["device"] != self._config["device"]
         hotkey_changed = new_config["hotkey"] != self._config["hotkey"]
         runtime_changed = any(new_config.get(key) != self._config.get(key) for key in (
@@ -600,7 +618,7 @@ class GUIApp:
             self._settings_win.update_status(text, color)
 
     def _settings_set_apply(self, enabled: bool):
-        """Enable/disable Apply button in settings window."""
+        """Enable/disable the Save button in settings window."""
         if self._settings_win and self._settings_win.is_open:
             self._settings_win.set_apply_enabled(enabled)
 
@@ -882,7 +900,7 @@ class GUIApp:
         if self._config.get("meeting_my_name", "") == name:
             return
         self._config["meeting_my_name"] = name
-        if self._settings_win:  # It keeps its own copy; Apply would otherwise put the old one back
+        if self._settings_win:  # It keeps its own copy; Save would otherwise put the old one back
             self._settings_win.config_changed("meeting_my_name", name)
         self._save_quietly()
 
@@ -1045,7 +1063,7 @@ class GUIApp:
         from meetings import move_meetings
         old = self._config["meetings_dir"]
         self._config["meetings_dir"] = str(Path(folder))
-        if self._settings_win:  # It keeps its own copy; Apply would otherwise put the old folder back
+        if self._settings_win:  # It keeps its own copy; Save would otherwise put the old folder back
             self._settings_win.config_changed("meetings_dir", self._config["meetings_dir"])
         self._save_quietly()
         log("Meeting: meetings folder changed" + (", moving meetings" if move else ""))
@@ -1199,8 +1217,19 @@ class GUIApp:
 
     # -- Quit --------------------------------------------------------------
 
+    def quit_app(self):
+        """The tray panel's Quit CopyThat."""
+        self._ask_to_quit()
+
     def _ask_to_quit(self):
-        """Quit from the tray menu; a meeting that is still recording is only stopped on purpose."""
+        """Quit, after asking about unsaved settings and a meeting that is still recording."""
+        if self._settings_win and self._settings_win.unsaved:
+            self._settings_win.show()
+            self._settings_win.ask_to_save(then=self._quit_unless_recording)
+            return
+        self._quit_unless_recording()
+
+    def _quit_unless_recording(self):
         if not self._meeting_recording():
             self._quit()
             return

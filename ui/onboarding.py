@@ -134,7 +134,8 @@ class WelcomeWindow:
         downloading = any(state == "downloading" for state in states.values())
         rest_done = all(states[item] in ("installed", "removable") for item in FIRST_RUN[1:])
         if speech_done and not downloading and rest_done:
-            self._message.configure(text="All set. Hold Ctrl + Win to dictate.", text_color=theme.SUCCESS)
+            self._message.configure(text="All set. Hold Ctrl + Win to dictate. CopyThat stays on in the "
+                                    "background, so the hotkey works in any app.", text_color=theme.SUCCESS)
             self._primary.configure(text="Start dictating", state="normal")
             self._secondary.pack_forget()
         elif speech_done and not (downloading or self._started):
@@ -146,7 +147,8 @@ class WelcomeWindow:
             self._secondary.configure(text="Start dictating")
         elif speech_done:
             self._message.configure(text="Ready to dictate. Polish and meeting transcripts turn on when "
-                                    "their downloads finish; you can close this window.",
+                                    "their downloads finish. You can close this window; CopyThat stays on in "
+                                    "the background, so the hotkey works in any app.",
                                     text_color=theme.SUCCESS)
             self._primary.configure(text="Start dictating", state="normal")
             self._secondary.configure(text="Stop downloads")

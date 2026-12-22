@@ -81,6 +81,7 @@ DEFAULT_CONFIG = {
     "meeting_my_name": "",           # The name last given to Me; new meetings use it (#44)
     "meeting_import_dir": "",        # Where the last imported recording was picked from (#45)
     "meeting_chip_position": None,   # [right, top] in screen px once the chip is dragged
+    "tray_note_days": [],            # Dates closing the main window said that CopyThat stays on
     "meeting_consent_seen": False,   # The consent note shows under the chip until dismissed
     "main_window_page": "Home",      # The last page used; a plain open lands on Home, Settings reopens its last tab
     "usage_stats": True,             # Count words and speaking time for Home; numbers only, in stats.json

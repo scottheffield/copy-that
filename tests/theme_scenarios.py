@@ -126,10 +126,10 @@ def test_one_window_apply_only_on_settings_pages(root):
         root.update()
         time.sleep(0.01)
     assert not window._win.attributes("-topmost")
-    assert window.page == "Home" and window._apply_btn.winfo_manager() == "" and window._close_btn.winfo_manager() == ""
+    assert window.page == "Home" and window._apply_btn.winfo_manager() == "" and window._cancel_btn.winfo_manager() == ""
     window.show("Dictation")
     root.update_idletasks()
-    assert window.page == "Dictation" and window._apply_btn.winfo_manager() == "" and window._close_btn.winfo_manager() == ""
+    assert window.page == "Dictation" and window._apply_btn.winfo_manager() == "" and window._cancel_btn.winfo_manager() == ""
     labels = [w.cget("text") for w in window._pages["Dictation"].winfo_children()[-1].winfo_children()
               if isinstance(w, ctk.CTkLabel)]
     assert "First take" in labels
@@ -139,7 +139,7 @@ def test_one_window_apply_only_on_settings_pages(root):
     newest = window._pages["Dictation"].winfo_children()[3]
     assert "Second take" in [w.cget("text") for w in newest.winfo_children() if isinstance(w, ctk.CTkLabel)]
     window._select_page("Dictionary")
-    assert window._apply_btn.winfo_manager() == "pack"
+    assert window._apply_btn.winfo_manager() == ""  # Nothing to save yet
     assert pages == ["Home", "Dictation", "General", "Dictation", "Dictionary"]
     window._win.destroy()
 
@@ -547,7 +547,7 @@ def test_sidebar_settings_tabs_and_meetings_back_to_list(root, tmp_path):
     assert window.page == "Home"
     # Settings opens at General first, then at the last tab used.
     window._nav_buttons["Settings"].invoke()
-    assert window.page == "General" and window._apply_btn.winfo_manager() == "pack"
+    assert window.page == "General" and window._apply_btn.winfo_manager() == ""
     window._tabs["Meeting settings"][0].invoke()
     assert window.page == "Meeting settings"
     assert "Label speakers in meeting transcripts" in [
@@ -1351,4 +1351,134 @@ def test_a_redraw_queued_while_the_transcript_draws_leaves_one_transcript(root, 
     root.update()
     panes = [w for w in all_widgets(window._pages["Meetings"]) if isinstance(w, tk.Text)]
     assert len(panes) == 1
+    window._win.destroy()
+
+
+def _shown(window):
+    return window._apply_btn.winfo_manager() == "pack" and window._cancel_btn.winfo_manager() == "pack"
+
+
+def test_save_and_cancel_show_only_with_unsaved_changes(root):
+    accept, saved = [False], []
+
+    def on_apply(config):
+        saved.append(config)
+        return accept[0]
+    window = SettingsWindow(root, {**DEFAULT_CONFIG, "dictionary": {"acme": "ACME"}}, [], on_apply)
+    window.show("General")
+    root.update()
+    assert not window.unsaved and not _shown(window)
+    # Changing it and changing it back leaves nothing to save.
+    window._beep_var.set(not window._beep_var.get())
+    assert _shown(window)
+    window._beep_var.set(not window._beep_var.get())
+    assert not _shown(window)
+    # The buttons stay off pages without settings, and are there on the way back.
+    window._select_page("Dictionary")
+    window._dictionary_box.insert("end", "\ncopy that = CopyThat")
+    root.update()
+    assert _shown(window)
+    window._select_page("Home")
+    assert window.unsaved and not _shown(window)
+    window._select_page("Dictionary")
+    assert _shown(window)
+    # A refused save keeps the changes and the buttons; an accepted one clears them.
+    window._apply()
+    assert window.unsaved and _shown(window)
+    accept[0] = None
+    window._apply()
+    assert saved[-1]["dictionary"]["copy that"] == "CopyThat"
+    assert not window.unsaved and not _shown(window)
+    window._win.destroy()
+
+
+def test_cancel_puts_every_setting_back(root):
+    window = SettingsWindow(root, {**DEFAULT_CONFIG, "dictionary": {"acme": "ACME"}}, [])
+    window.show("General")
+    before, config = window._form(), window._get_new_config()
+    for name, value in before.items():
+        if isinstance(value, bool):
+            getattr(window, name).set(not value)
+    window._name_var.set("Typed")
+    window._pick_highlight("violet")
+    window._lang_var.set("French")
+    window._on_language_change("French")
+    window._cleanup_var.set("custom")
+    window._on_cleanup_change()
+    window._dictionary_box.insert("end", "\nnot an entry")
+    root.update()
+    assert _shown(window)
+    window._cancel_btn.invoke()
+    root.update()
+    assert window._form() == before and window._get_new_config() == config
+    assert window.is_open and not _shown(window)
+    window._win.destroy()
+
+
+def test_closing_with_unsaved_changes_asks_first(root, monkeypatch):
+    import ui.dialogs
+    asked, saved, closed = [], [], []
+
+    class Dialog:
+        def winfo_exists(self):
+            return False
+
+    def confirm(_root, title, message, yes, no, on_confirm, on_cancel=None):
+        asked.append((yes, no, on_confirm, on_cancel))
+        return Dialog()
+    monkeypatch.setattr(ui.dialogs, "confirm", confirm)
+
+    def opened(on_apply=saved.append):
+        window = SettingsWindow(root, dict(DEFAULT_CONFIG), [], on_apply, on_close=lambda: closed.append(1))
+        window.show("General")
+        return window
+    window = opened()
+    window._close()
+    assert asked == [] and closed == [1] and not window.is_open  # Nothing to lose
+    window = opened()
+    window._space_var.set(not window._space_var.get())
+    window._select_page("Home")
+    window._close()
+    assert asked[-1][:2] == ("Save", "Discard") and window.is_open and closed == [1]
+    asked[-1][2]()
+    assert len(saved) == 1 and not window.is_open and closed == [1, 1]
+    window = opened()
+    window._space_var.set(not window._space_var.get())
+    window._close()
+    asked[-1][3]()
+    assert len(saved) == 1 and not window.is_open
+    # Quitting asks the same question, then goes on to quit instead of closing.
+    window, quits = opened(), []
+    window._space_var.set(not window._space_var.get())
+    window.ask_to_save(then=lambda: quits.append(1))
+    asked[-1][3]()
+    assert quits == [1] and window.is_open
+    window._discard()
+    window._close()
+    # A refused save keeps the window open, on a page with the buttons.
+    window = opened(lambda _config: False)
+    window._space_var.set(not window._space_var.get())
+    window._select_page("Home")
+    window._close()
+    asked[-1][2]()
+    assert window.is_open and window.page == "General" and _shown(window)
+    window._win.destroy()
+
+
+def test_a_name_given_elsewhere_is_not_an_unsaved_change(root):
+    window = SettingsWindow(root, {**DEFAULT_CONFIG, "meeting_my_name": "Al"}, [])
+    window.show("General")
+    window.config_changed("meeting_my_name", "Alex")
+    assert not window.unsaved
+    window._win.destroy()
+
+
+def test_settings_can_quit_the_app(root):
+    quits = []
+    window = SettingsWindow(root, dict(DEFAULT_CONFIG), [], on_quit=lambda: quits.append(1))
+    window.show("General")
+    button = next(w for w in all_widgets(window._pages["General"])
+                  if isinstance(w, ctk.CTkButton) and w.cget("text") == "Quit CopyThat")
+    button.invoke()
+    assert quits == [1]
     window._win.destroy()
