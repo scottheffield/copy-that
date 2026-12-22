@@ -81,7 +81,7 @@ class WelcomeWindow:
                                       command=self._primary_click, fg_color=theme.ACCENT,
                                       hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT)
         self._primary.pack(side="right", padx=(8, 0))
-        self._secondary = ctk.CTkButton(buttons, text="Later", width=110, command=self._secondary_click,
+        self._secondary = ctk.CTkButton(buttons, text="Later", width=130, command=self._secondary_click,
                                         fg_color=theme.SURFACE, hover_color=theme.SELECTED,
                                         text_color=theme.TEXT, border_color=theme.BORDER, border_width=1)
         self._secondary.pack(side="right")
@@ -96,7 +96,8 @@ class WelcomeWindow:
 
     def _primary_click(self):
         states = self._states()
-        if self._started and states[FIRST_RUN[0]] in ("installed", "removable"):
+        done = [state in ("installed", "removable") for state in states.values()]
+        if all(done) or (self._started and states[FIRST_RUN[0]] in ("installed", "removable")):
             self._win.destroy()  # Remaining downloads continue in the background.
             return
         self._started = True
@@ -104,7 +105,9 @@ class WelcomeWindow:
         self._on_start()
 
     def _secondary_click(self):
-        if any(state == "downloading" for state in self._states().values()):
+        states = self._states()
+        between = self._started and states[FIRST_RUN[0]] in ("installed", "removable")  # Next one about to start
+        if between or any(state == "downloading" for state in states.values()):
             for item in FIRST_RUN:
                 self._models.cancel_download(*item)
             self._started = False
@@ -131,18 +134,27 @@ class WelcomeWindow:
         downloading = any(state == "downloading" for state in states.values())
         rest_done = all(states[item] in ("installed", "removable") for item in FIRST_RUN[1:])
         if speech_done and not downloading and rest_done:
-            self._message.configure(text="All set. Hold Ctrl + Win to dictate.", text_color=theme.SUCCESS)
+            self._message.configure(text="All set. Hold Ctrl + Win to dictate. CopyThat stays on in the "
+                                    "background, so the hotkey works in any app.", text_color=theme.SUCCESS)
             self._primary.configure(text="Start dictating", state="normal")
             self._secondary.pack_forget()
+        elif speech_done and not (downloading or self._started):
+            # The rest was stopped or failed; a failure's message stays up.
+            if self._message.cget("text_color") != theme.ERROR:
+                self._message.configure(text="Ready to dictate. Polish and meeting transcripts still need "
+                                        "their downloads.", text_color=theme.SUCCESS)
+            self._primary.configure(text="Download the rest", state="normal")
+            self._secondary.configure(text="Start dictating")
         elif speech_done:
             self._message.configure(text="Ready to dictate. Polish and meeting transcripts turn on when "
-                                    "their downloads finish; you can close this window.",
+                                    "their downloads finish. You can close this window; CopyThat stays on in "
+                                    "the background, so the hotkey works in any app.",
                                     text_color=theme.SUCCESS)
-            self._primary.configure(text="Close", state="normal")
-            self._secondary.configure(text="Cancel" if downloading else "Later")
+            self._primary.configure(text="Start dictating", state="normal")
+            self._secondary.configure(text="Stop downloads")
         elif downloading:
             self._primary.configure(text="Downloading…", state="disabled")
-            self._secondary.configure(text="Cancel")
+            self._secondary.configure(text="Stop downloads")
         else:
             self._primary.configure(state="normal")
             self._secondary.configure(text="Later")

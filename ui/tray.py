@@ -80,7 +80,7 @@ class TrayManager:
 
         items.extend([
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit", self._on_quit_click),
+            pystray.MenuItem("Quit CopyThat", self._on_quit_click),
         ])
 
         return pystray.Menu(*items)

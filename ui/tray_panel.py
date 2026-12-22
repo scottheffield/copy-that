@@ -186,6 +186,8 @@ class TrayPanel:
         ctk.CTkButton(foot, text="Meetings folder", text_color=theme.MUTED,
                       command=lambda: self._then_close(self._provider.open_folder, None), **link
                       ).pack(side="left")
+        ctk.CTkButton(foot, text="Quit CopyThat", text_color=theme.MUTED,
+                      command=lambda: self._then_close(self._provider.quit_app), **link).pack(side="left", padx=(4, 0))
         ctk.CTkButton(foot, text="Open CopyThat", text_color=theme.ACCENT,
                       command=lambda: self._then_close(self._provider.open_main), **link).pack(side="right")
 

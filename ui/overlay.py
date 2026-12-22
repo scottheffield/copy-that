@@ -68,6 +68,7 @@ class OverlayWindow:
     CLOSE_SIZE = 5          # half the X's arm length
     TEXT_PAD_Y = 12
     LINE_GAP = 4
+    TRAY_GAP = 12           # px between a notice by the tray and the work area's edges
     CARET_GAP = 8           # px between the caret line and the bubble
     CARET_WAIT_MS = 250     # the caret usually arrives in under 60ms; never jump mid-take
     CARET_LATE_SECONDS = 1.0  # on a busy PC it can take longer; until then the open bubble still moves to it
@@ -108,6 +109,7 @@ class OverlayWindow:
         self._tgt_h = float(self.COMPACT_H)
 
         # Position (None = auto-center, set on first drag)
+        self._by_tray = False  # The current notice sits by the tray, not at the pill's spot
         self._pos_x: int | None = None
         self._pos_y: int = 10
 
@@ -348,8 +350,8 @@ class OverlayWindow:
         if self._state == "result":
             self.show_ready()  # Click dismisses an unpasted result.
             return
-        if self._bubble and self._anchor:
-            return  # Anchored at the caret; the pill's own spot stays where it was.
+        if self._bubble and (self._anchor or (self._state == "notice" and self._by_tray)):
+            return  # Anchored at the caret or the tray; the pill's own spot stays where it was.
         self._drag_is_click = False
         self._drag_offset_x = event.x
         self._drag_offset_y = event.y
@@ -575,9 +577,10 @@ class OverlayWindow:
         self._win.deiconify()
         self._auto_hide_id = self._root.after(self.RESULT_DURATION, self.show_ready)
 
-    def show_notice(self, text: str, label: str, seconds: float = 3.0):
-        """A short message at the pill's spot, then back to the quiet state:
+    def show_notice(self, text: str, label: str, seconds: float = 3.0, by_tray: bool = False):
+        """A short message at the pill's spot, or by the tray, then back to the quiet state:
         "Still loading" when the hotkey comes too early."""
+        self._by_tray = by_tray
         loading = self._state == "loading" or (self._state == "notice" and self._waiting)
         self._cancel_timers()
         self._state = "notice"
@@ -774,6 +777,12 @@ class OverlayWindow:
             if y + h > ab:
                 y = top - self.CARET_GAP - h
             y = max(y, at)
+        elif self._state == "notice" and self._by_tray:
+            # The tray is at the taskbar's clock end, on the main monitor (the one at 0, 0).
+            left, top, right, bottom = _work_area(0, 0) or (
+                0, 0, self._win.winfo_screenwidth(), self._win.winfo_screenheight())
+            x = left + self.TRAY_GAP if left > 0 else right - w - self.TRAY_GAP
+            y = top + self.TRAY_GAP if top > 0 else bottom - h - self.TRAY_GAP
         else:
             if self._float_left is None:
                 center = self._get_screen_width() // 2 if self._pos_x is None else self._pos_x

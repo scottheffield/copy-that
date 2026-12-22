@@ -81,6 +81,7 @@ DEFAULT_CONFIG = {
     "meeting_my_name": "",           # The name last given to Me; new meetings use it (#44)
     "meeting_import_dir": "",        # Where the last imported recording was picked from (#45)
     "meeting_chip_position": None,   # [right, top] in screen px once the chip is dragged
+    "tray_note_days": [],            # Dates closing the main window said that CopyThat stays on
     "meeting_consent_seen": False,   # The consent note shows under the chip until dismissed
     "main_window_page": "Home",      # The last page used; a plain open lands on Home, Settings reopens its last tab
     "usage_stats": True,             # Count words and speaking time for Home; numbers only, in stats.json
@@ -1212,23 +1213,6 @@ class CuePlayer:
             self._held = True
         return self.open()
 
-    def discard_stream(self):
-        """Drop the open output so the next cue opens a new one.
-
-        When one device is both mic and speaker, waking the mic can leave an output
-        opened beforehand accepting audio that is never heard.
-        """
-        with self._open_lock:  # Includes a stream that is still opening.
-            with self._lock:
-                stream, self._stream = self._stream, None
-                self._pending.clear()
-        if stream:
-            try:
-                stream.abort()  # Silence it now; closing can be slow.
-            except Exception:
-                pass
-            threading.Thread(target=self._close_stream, args=(stream,), daemon=True).start()
-
     def release(self):
         with self._lock:
             self._held = False
@@ -1306,10 +1290,8 @@ def _play_wav(wav: bytes):
         pass
 
 
-def chime_start(reopen=False):
-    """Subtle single pluck once the mic is delivering audio; reopen after a slow mic wake."""
-    if reopen:
-        _cues.discard_stream()
+def chime_start():
+    """Subtle single pluck once the mic is delivering audio."""
     _cues.hold()
     _cues.play(_pluck_samples(440.0), _generate_pluck(440.0))
 
