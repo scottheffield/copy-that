@@ -3,6 +3,7 @@ import queue
 import time
 import threading
 from app_paths import data_directory
+from audio_devices import devices
 from cleanup import Cleanup
 from context import RecentTerms
 from hotkeys import KeyboardHook
@@ -370,13 +371,17 @@ class DictationRuntime:
                 self._set_state(self.state, {"message": "Speech model is not ready"})
             return False
         key = self.config.get("input_device_key")
-        if key:
+        if not key:
+            return self._takes.start(destination)
+        if devices.stale and find_input_device(self.list_input_devices(), key) is None:
+            devices.refresh(timeout=0)  # Just connected: read it in now, not a moment later
+        with devices.in_use():
             device = find_input_device(self.list_input_devices(), key)
-            if device is None:
-                self._set_state(self.state, {"message": "Selected microphone is unavailable; choose a microphone in Settings"})
-                return False
-            self.recorder.input_device = device["index"]
-        return self._takes.start(destination)
+            if device is not None:
+                self.recorder.input_device = device["index"]
+                return self._takes.start(destination)
+        self._set_state(self.state, {"message": "Selected microphone is unavailable; choose a microphone in Settings"})
+        return False
 
     def finish_recording(self):
         return self._takes.finish()
@@ -524,14 +529,15 @@ class DictationRuntime:
         try:
             import sounddevice as sd
             result = []
-            for index, device in enumerate(sd.query_devices()):
-                if device["max_input_channels"] <= 0:
-                    continue
-                entry = {"index": index, "name": device["name"]}
-                if "hostapi" in device:
-                    host = sd.query_hostapis(device["hostapi"])["name"]
-                    entry.update(host=host, key=f"{host}:{device['name']}", label=f"{device['name']} ({host})")
-                result.append(entry)
+            with devices.in_use():
+                for index, device in enumerate(sd.query_devices()):
+                    if device["max_input_channels"] <= 0:
+                        continue
+                    entry = {"index": index, "name": device["name"]}
+                    if "hostapi" in device:
+                        host = sd.query_hostapis(device["hostapi"])["name"]
+                        entry.update(host=host, key=f"{host}:{device['name']}", label=f"{device['name']} ({host})")
+                    result.append(entry)
             wasapi = [dict(d, label=d["name"]) for d in result if d.get("host") == WASAPI]
             return wasapi or result
         except Exception:
@@ -549,6 +555,7 @@ class DictationRuntime:
 
     def run(self):
         self.start_background()
+        devices.watch()
         try:
             while not self._stopped.wait(0.5):
                 pass

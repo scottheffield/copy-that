@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from audio_devices import devices
 from meetings import RATE, TRACKS, track_file
 
 BLOCK = RATE // 10          # Samples mixed at a time: 100 ms
@@ -194,7 +195,6 @@ class Player:
         """Start from the current position. Returns False (with error set) if it can't."""
         if self.playing:
             return True
-        import sounddevice as sd
         self.error = None
         try:
             sources = Sources(self.folder)
@@ -216,11 +216,10 @@ class Player:
                                         name="meeting-playback")
         self._feeder.start()
         try:
-            self._stream = sd.OutputStream(samplerate=RATE, channels=1, dtype="float32",
-                                           blocksize=BLOCK // 2, callback=self._callback)
+            self._stream = devices.open("OutputStream", samplerate=RATE, channels=1, dtype="float32",
+                                        blocksize=BLOCK // 2, callback=self._callback)
             self._stream.start()
         except Exception as error:
-            self._stream = None
             self.error = f"Couldn't play to the speakers ({type(error).__name__})"
             self._halt()
             return False
@@ -269,7 +268,10 @@ class Player:
         if stream is not None:
             try:
                 stream.stop()
-                stream.close()
+            except Exception:
+                pass
+            try:
+                devices.close(stream)
             except Exception:
                 pass
         self._drain()

@@ -18,7 +18,7 @@ _CARD_BORDER = _INPUT_BORDER = theme.BORDER
 _INPUT_BG = theme.FIELD
 
 
-def _make_wide_dropdown(om, values, on_select):
+def _make_wide_dropdown(om, on_select=None):
     """Patch CTkOptionMenu to show a full-width popup aligned with the field."""
     _state = {"win": None}
 
@@ -27,6 +27,7 @@ def _make_wide_dropdown(om, values, on_select):
             _close()
             return
 
+        values = om.cget("values")  # Asked each time: the mics change as they connect
         x = om.winfo_rootx()
         y = om.winfo_rooty() + om.winfo_height() + 2
         w = om.winfo_width()
@@ -76,8 +77,10 @@ def _make_wide_dropdown(om, values, on_select):
         win.bind("<Escape>", lambda e: _close())
 
     def _select(value):
-        om.set(value)
         _close()
+        if value not in om.cget("values"):
+            return  # A mic that disconnected while the list was open
+        om.set(value)
         if on_select:
             on_select(value)
 
@@ -527,18 +530,12 @@ class SettingsWindow:
             scroll, text="Microphone", fg_color="transparent",
             font=ctk.CTkFont(size=13, weight="bold"), text_color=_SECTION_TEXT,
         ).pack(**pad, anchor="w")
-        mic_names = ([d.get("label", d["name"]) for d in self._input_devices]
-                     if self._input_devices else ["(default)"])
-        mic_names = ["(default)"] + [name for name in mic_names if name != "(default)"]
-        from dictation_runtime import find_input_device
         key = self._config.get("input_device_key")
-        saved = (find_input_device(self._input_devices, key) if key else
-                 next((d for d in self._input_devices if d["index"] == self._config.get("input_device")), None))
-        selected_mic = saved.get("label", saved["name"]) if saved else "(default)"
-        self._mic_var = ctk.StringVar(value=selected_mic)
-        self._mic_dropdown = Dropdown(
-            scroll, values=mic_names, variable=self._mic_var,
-        )
+        self._list_mics(key)
+        saved = (self._mic_for(key) if key else
+                 next((d for d in self._mics if d["index"] == self._config.get("input_device")), None))
+        self._mic_var = ctk.StringVar(value=self._mic_label(saved))
+        self._mic_dropdown = Dropdown(scroll, values=self._mic_names(), variable=self._mic_var)
         self._mic_dropdown.pack(padx=20, pady=(4, 0), fill="x")
 
         # --- Bubble text size ---
@@ -709,14 +706,10 @@ class SettingsWindow:
         self._dictionary_box.insert("1.0", "\n".join(f"{k} = {v}" for k, v in self._config.get("dictionary", {}).items()))
 
         # Patch dropdowns to show full-width popups
-        _make_wide_dropdown(self._lang_dropdown, lang_display,
-                            self._on_language_change)
-        _make_wide_dropdown(self._theme_dropdown, ["System", "Light", "Dark"], None)
-        _make_wide_dropdown(self._mic_dropdown, mic_names, None)
-        _make_wide_dropdown(self._font_size_dropdown, font_sizes, None)
-        _make_wide_dropdown(self._cleanup_when_dropdown, list(self._cleanup_when), None)
-        _make_wide_dropdown(self._priority_dropdown, list(self._priority_choices), None)
-        _make_wide_dropdown(self._bubble_dropdown, list(self._bubble_choices), None)
+        _make_wide_dropdown(self._lang_dropdown, self._on_language_change)
+        for dropdown in (self._theme_dropdown, self._mic_dropdown, self._font_size_dropdown,
+                         self._cleanup_when_dropdown, self._priority_dropdown, self._bubble_dropdown):
+            _make_wide_dropdown(dropdown)
 
         self._saved_form = self._form()
         for name in FORM_VARS:
@@ -771,6 +764,44 @@ class SettingsWindow:
         self._dictionary_box.insert("1.0", saved["dictionary"])
         self.update_status("")
         self._show_buttons()
+
+    # -- Microphones --
+
+    @staticmethod
+    def _mic_label(mic):
+        return mic.get("label", mic["name"]) if mic else "(default)"
+
+    def _mic_names(self):
+        return ["(default)"] + [name for name in map(self._mic_label, self._mics) if name != "(default)"]
+
+    def _mic_for(self, key):
+        from dictation_runtime import find_input_device
+        return find_input_device(self._mics, key) if key else None
+
+    def _list_mics(self, *keys):
+        """The connected mics, plus any chosen one that isn't. Showing the default in its
+        place would save over the choice along with some other setting."""
+        self._mics = list(self._input_devices)
+        for key in keys:
+            if key and not self._mic_for(key):
+                name = key.split(":", 1)[-1]
+                self._mics.append({"index": None, "name": name, "key": key, "label": f"{name} (not connected)"})
+
+    def set_input_devices(self, devices):
+        """The mics changed while the window may be open: list them, keeping what is chosen."""
+        if self._building:
+            self._after_build.append(lambda: self.set_input_devices(devices))
+            return
+        self._input_devices = devices
+        if not self.is_open or self._saved_form is None:
+            return
+        keys = {self._mic_label(mic): mic.get("key") for mic in self._mics}
+        chosen, saved = keys.get(self._mic_var.get()), keys.get(self._saved_form["_mic_var"])
+        self._list_mics(chosen, saved)
+        self._mic_dropdown.configure(values=self._mic_names())
+        # Only the label can differ ("not connected"), so this is not an unsaved change.
+        self._saved_form["_mic_var"] = self._mic_label(self._mic_for(saved))
+        self._mic_var.set(self._mic_label(self._mic_for(chosen)))
 
     def _nav_button(self, parent, name):
         """A sidebar entry with its icon. Settings opens the last tab used.
@@ -1097,9 +1128,12 @@ class SettingsWindow:
             new_config["cleanup_model_path"] = self._cleanup_path_var.get().strip()
         elif cleanup != "off":
             new_config["cleanup_model_path"] = str(MODEL_DIR / CLEANUP_REGISTRY[cleanup]["local_dir"])
-        selected = next((d for d in self._input_devices if d.get("label", d["name"]) == self._mic_var.get()), None)
-        new_config["input_device"] = selected["index"] if selected else None
-        new_config["input_device_key"] = selected.get("key") if selected else None
+        selected = next((d for d in self._mics if self._mic_label(d) == self._mic_var.get()), None)
+        key = selected.get("key") if selected else None
+        if not key or key != self._config.get("input_device_key"):
+            # A mic's number changes as others come and go; the same mic isn't a new setting.
+            new_config["input_device"] = selected["index"] if selected else None
+        new_config["input_device_key"] = key
         dictionary = {}
         for line in self._dictionary_box.get("1.0", "end").splitlines():
             if line.strip():

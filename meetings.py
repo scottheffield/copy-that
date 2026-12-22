@@ -432,16 +432,23 @@ class MicCapture:
 
     def start(self):
         import sounddevice as sd
+        from audio_devices import devices
         from dictation_engine import _wasapi_convert, sound_mapper
-        device = self._device if self._device is not None else sound_mapper("Input")
-
-        self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=1600,
-                                      callback=self._on_audio, device=device,
-                                      extra_settings=_wasapi_convert(sd, device))
-        self._stream.start()
+        with devices.in_use():
+            chosen = self._device() if callable(self._device) else self._device
+            device = chosen if chosen is not None else sound_mapper("Input")
+            self._stream = devices.open("InputStream", samplerate=RATE, channels=1, dtype="float32",
+                                        blocksize=1600, callback=self._on_audio, device=device,
+                                        extra_settings=_wasapi_convert(sd, device))
+        try:
+            self._stream.start()
+        except Exception:
+            stream, self._stream = self._stream, None
+            devices.close(stream)
+            raise
         self._started = time.monotonic()
         try:
-            if self._device is not None:
+            if chosen is not None:
                 self.name = sd.query_devices(device)["name"]
             else:  # The sound mapper opened Windows' default; ask Windows which one that is.
                 from audio_endpoints import DefaultMicrophone
@@ -543,9 +550,13 @@ class MicCapture:
 
     def stop(self):
         if self._stream:
+            from audio_devices import devices
             try:
                 self._stream.stop()
-                self._stream.close()
+            except Exception:
+                pass
+            try:
+                devices.close(self._stream)
             except Exception:
                 pass
         self._stop.set()
