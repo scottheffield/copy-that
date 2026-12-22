@@ -71,6 +71,7 @@ class OverlayWindow:
     TRAY_GAP = 12           # px between a notice by the tray and the work area's edges
     CARET_GAP = 8           # px between the caret line and the bubble
     CARET_WAIT_MS = 250     # the caret usually arrives in under 60ms; never jump mid-take
+    CARET_LATE_SECONDS = 1.0  # on a busy PC it can take longer; until then the open bubble still moves to it
     BALLOON_FONT_SIZE = 16
     RESULT_DURATION = 6000  # ms an unpasted result stays
     LIVE_CHARS = 140        # latest provisional text shown while recording
@@ -512,7 +513,12 @@ class OverlayWindow:
             return
         self._no_field = editable is False
         if self._revealed:
-            self._layout()  # A late caret never moves the bubble; the warning still shows.
+            # A caret found a little late still gets the bubble, but never once there are
+            # words to read or time to have looked at it.
+            if (self._at_cursor and caret and not self._no_field and not self._anchor and not self._bubble_text
+                    and time.time() - self._rec_start < self.CARET_LATE_SECONDS):
+                self._anchor = caret
+            self._layout()
             return
         if self._at_cursor and caret:
             self._anchor = caret

@@ -54,7 +54,7 @@ def test_opens_below_the_caret_with_live_text_starting_under_it(overlay):
     assert overlay._win.state() == "normal"
 
 
-def test_caret_after_the_bubble_opened_never_moves_it(overlay):
+def test_a_late_caret_outside_a_text_field_never_moves_the_open_bubble(overlay):
     overlay.show_recording()
     overlay._reveal()  # The wait for the caret ran out: pill spot.
     x, y, w, h = overlay.placed[-1]
@@ -200,6 +200,35 @@ def test_waking_mic_replaces_listening_until_audio_arrives(overlay):
     overlay.set_mic_waking(True)
     overlay.show_recording()  # The next take starts without it
     assert overlay.MIC_WAKING_HINT not in lines()
+
+
+CARET = (800, 300, 802, 320)
+
+
+def at_caret(overlay):
+    return overlay.placed[-1][0] + text_x(overlay) == CARET[0] and overlay.placed[-1][1] == CARET[3] + overlay.CARET_GAP
+
+
+def test_a_caret_found_a_little_late_still_gets_the_bubble(overlay):
+    overlay.show_recording()
+    overlay._reveal()  # The wait ran out: it opened at the pill's spot
+    assert not at_caret(overlay)
+    overlay.set_field(True, CARET)
+    assert at_caret(overlay)
+
+
+@pytest.mark.parametrize("case", ["words showing", "too late", "always at the top"])
+def test_a_late_caret_leaves_the_bubble_where_it_is(overlay, case):
+    if case == "always at the top":
+        overlay.set_bubble_position("top")
+    overlay.show_recording()
+    overlay._reveal()
+    if case == "words showing":
+        overlay.set_live_text("Hello there")
+    if case == "too late":
+        overlay._rec_start -= overlay.CARET_LATE_SECONDS
+    overlay.set_field(True, CARET)
+    assert not at_caret(overlay)
 
 
 @pytest.mark.parametrize("area, right, bottom", [
