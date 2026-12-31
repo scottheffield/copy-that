@@ -511,6 +511,15 @@ class ParakeetModel:
                     self.vocab[idx] = token.replace("\u2581", " ")
         log(f"Parakeet vocab loaded: {len(self.vocab)} tokens")
 
+    @staticmethod
+    def _encoder_options(device):
+        """Compile options for the encoder. On the GPU it is compiled fresh every time:
+        loaded back from OpenVINO's cache it hears worse (28 takes, 2026-12-31: about a
+        third more word differences from Whisper, and lost sentence breaks), while a
+        fresh compile matches the CPU. The first launch looks fine, since it writes the
+        cache; check any change here on a second one. The decoder is fine cached."""
+        return {} if device.startswith("GPU") else {"CACHE_DIR": str(CACHE_DIR)}
+
     def _load_pipeline(self):
         """Load preprocessor, encoder, and decoder."""
         log(f"Loading Parakeet TDT pipeline (encoder on {self.device}, decoder on {self.decoder_device})...")
@@ -556,7 +565,7 @@ class ParakeetModel:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             try:
                 self.enc_compiled = core.compile_model(
-                    encoder_model, self.device, {"CACHE_DIR": str(CACHE_DIR)}
+                    encoder_model, self.device, self._encoder_options(self.device)
                 )
                 log(f"  Encoder compiled on {self.device}")
             except Exception as e:
@@ -566,7 +575,7 @@ class ParakeetModel:
                     log(f"  Falling back to {fallback}...")
                     try:
                         self.enc_compiled = core.compile_model(
-                            encoder_model, fallback, {"CACHE_DIR": str(CACHE_DIR)}
+                            encoder_model, fallback, self._encoder_options(fallback)
                         )
                         self.device = fallback
                         log(f"  Encoder compiled on {fallback}")
