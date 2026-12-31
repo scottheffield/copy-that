@@ -60,6 +60,27 @@ def test_parakeet_decoder_runs_on_the_requested_device(tmp_path):
     assert model.decoder_device == "CPU"
 
 
+@pytest.mark.parametrize("device, cached", [("GPU", False), ("GPU.0", False), ("NPU", True), ("CPU", True)])
+def test_encoder_is_never_loaded_from_the_gpu_cache(device, cached):
+    # The encoder hears worse when the GPU loads it from OpenVINO's cache.
+    assert ("CACHE_DIR" in ParakeetModel._encoder_options(device)) is cached
+
+
+def test_gpu_load_caches_the_decoder_but_not_the_encoder(tmp_path):
+    (tmp_path / "nemo128.onnx").write_bytes(b"x")
+    options = []
+    openvino = _fake_openvino([])
+    openvino.Core.compile_model = lambda self, model, device, props=None: options.append(props) or MagicMock()
+    ort = types.SimpleNamespace(InferenceSession=MagicMock())
+    with patch.dict(sys.modules, {"openvino": openvino, "onnxruntime": ort}), \
+            patch.object(ParakeetModel, "_load_vocab"), \
+            patch("ov_devices.resolve_device", lambda device, *args, **kwargs: device):
+        ParakeetModel(tmp_path, device="GPU")
+    encoder, decoder = options
+    assert "CACHE_DIR" not in encoder
+    assert "CACHE_DIR" in decoder
+
+
 def test_create_model_passes_decoder_device_to_parakeet_only():
     with patch("dictation_engine.ParakeetModel") as parakeet, patch("dictation_engine.WhisperModel") as whisper:
         create_model(Path("/fake"), "CPU", "parakeet", decoder_device="CPU")

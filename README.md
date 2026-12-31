@@ -185,7 +185,7 @@ For a new checkout, install Python 3.10 and run:
 .\Start-Dictation.ps1 -Setup -Model small -CleanupModel 4b
 ```
 
-Setup installs `requirements.lock.txt` and downloads complete model snapshots at their pinned revisions. Cleanup remains opt-in. Other models can be downloaded from Settings. First compilation can take substantially longer than subsequent cached launches.
+Setup installs `requirements.lock.txt` and downloads complete model snapshots at their pinned revisions. Cleanup remains opt-in. Other models can be downloaded from Settings. First compilation can take substantially longer than subsequent cached launches. Parakeet's encoder is the exception: on the GPU it is compiled at every launch, because it recognizes speech less accurately when loaded from the cache.
 
 | Path | Contents |
 | --- | --- |
